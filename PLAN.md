@@ -12,7 +12,7 @@ Goal: make the KKS oil-massage ("salon" / esthetic) scene usable in VR (look aro
 ## Tooling
 
 - [x] dnSpyEx installed (winget `dnSpyEx.dnSpy` 6.6.0)
-- [ ] KKS game install with BepInEx 5 + KKSAPI for runtime logs/headset testing (needed from step 1's in-game repro onward)
+- [x] Runtime test environment available: KKS + BepInEx/KKSAPI, SteamVR via Virtual Desktop → Quest 3 headset for in-game repro, log checks and headset testing
 
 ## Steps
 

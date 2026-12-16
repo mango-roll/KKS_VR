@@ -56,6 +56,7 @@ Run from repo root:
 ## Dev / deploy / debug loop
 
 - No hot reload: BepInEx keeps the DLL loaded, every code change is a full game restart.
+- Runtime test environment available: KKS + BepInEx/KKSAPI, SteamVR via Virtual Desktop → Quest 3 headset.
 - Deploy KKS: copy both DLLs to `<KKS>\BepInEx\plugins\KKS_VR\`; copy `bin\KKS\Libs\_Data\*` to `<KKS>\KoikatsuSunshine_Data\` and `<KKS>\CharaStudio_Data\` (provides `Plugins\openvr_api.dll`). Both KKS DLLs live in the same plugin folder.
 - Logs: BepInEx `LogOutput.log` (`[Logging] LogLevels = Debug`, `WriteUnityLog = true`); VRGIN `VRLog` funnels into it via `BepInExVrLogBackend`. Tail with `Get-Content <KKS>\BepInEx\LogOutput.log -Wait -Tail 50`.
 - Debugger (second resort): attach VS/dnSpyEx to `KoikatsuSunshine.exe` / `CharaStudio.exe`; our embedded PDBs work, `Assembly-CSharp` has no symbols, Harmony-patched methods breakpoint unreliably, breakpoints freeze VR.
