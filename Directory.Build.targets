@@ -1,0 +1,36 @@
+<Project>
+  <!--
+    VRGIN_OpenXR.csproj (a git submodule pinned upstream) lists its Unity engine
+    package references without versions. Older NuGet resolved a missing version as
+    a floating "*", but NuGet 6+ fails restore with NU1015. Pin them here so the
+    submodule can stay at its pinned commit and fresh clones build with a current SDK.
+  -->
+  <ItemGroup>
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.AssetBundleModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.AudioModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.CoreModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.ImageConversionModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.IMGUIModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.InputLegacyModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.PhysicsModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.TextRenderingModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.UI" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.UIModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.UnityWebRequestModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.UnityWebRequestWWWModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.VRModule" Version="2019.4.9" />
+    <PackageReference Update="IllusionLibs.KoikatsuSunshine.UnityEngine.XRModule" Version="2019.4.9" />
+  </ItemGroup>
+
+  <!--
+    The KK projects and the VRGIN submodule target .NET Framework 3.5, whose
+    reference assemblies are not installed with modern SDKs/VS. Pull them from
+    NuGet so no Developer Pack is required.
+  -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net35' Or '$(TargetFrameworkVersion)' == 'v3.5'">
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net35' Or '$(TargetFrameworkVersion)' == 'v3.5'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
