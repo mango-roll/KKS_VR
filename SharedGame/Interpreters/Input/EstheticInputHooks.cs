@@ -32,10 +32,10 @@ namespace KK_VR.Interpreters
         private const float ContactMargin = 0.02f;
         private const int DownEdgeGraceFrames = 1;
         // Reward sound (se_ks_est_02 via selist id 2) is 2.43s. Delay the pulse
-        // pattern 1.0s after completion, then count out 3/2/1 pulses; the longest
-        // sequence still finishes inside the clip (~1.9s).
+        // pattern 1.0s after completion, then count out 3/2/1 pulses at 80 bpm
+        // (0.75s spacing: +3 fires at 1.0/1.75/2.50s, just past the clip end).
         private const float RewardStartDelay = 1.0f;
-        private const float RewardPulseSpacing = 0.45f;
+        private const float RewardPulseSpacing = 0.75f;
         private const ushort RewardMicroDuration = 3999;
 
         private static readonly bool[] _pressed = new bool[2];
