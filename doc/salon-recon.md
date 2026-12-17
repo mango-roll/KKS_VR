@@ -420,22 +420,66 @@ GUI quad (`menuInteractable`), otherwise to `SceneInput`.
 
 ## In-game verification status
 
-Not yet performed in a headset session. The deployed `KKS_VR` DLLs in the test
-install are from 2026-06-04 and the latest log is not a VR run; entering the
-salon requires the user in VR. To confirm when available:
+### Baseline run (old deployed build, 2026-06-04 DLLs)
 
-1. Reproduce the current failure and capture `BepInEx\LogOutput.log` lines:
-   - `Detected new camera Camera Action: MainCamera` / `Copying camera: Camera`
-   - `Unknown kind of main camera was added: Camera` (expected before the fix)
-   - `Add Canvas [..]` / `Add EffectCanvas [..]` from VRGUI (UI capture)
-   - `CurrentScene` logged from the new interpreter (debug build) during entry,
-     salon, result ADV and exit.
-2. Confirm the entry hook timing (`EstheticScene.Awake` fires with
-   `Scene.NowSceneNames` already containing `"EstheticScene"`; `EstheticManager`
-   may not be resolved until the `"EstheticProc"` scene finishes loading).
-3. Confirm the salon exit button (and pose/clothes/config buttons) is clickable
-   through the existing laser/quad UI path, including when the first-time
-   `Tutorial.Category.Esthetic` dialog opens.
+Captured in `BepInEx\LogOutput.log` (2026-12-16 21:52) using the old deployed
+build, not the newer repo `bin\KKS` build. Observations from the headset:
+
+- Loaded save, entered the `エステ` action point at the hotel; entry ADV started
+  and then `Esthetic` started.
+- Camera was initially positioned above the female; looking around worked
+  (VRGIN's rendering camera is head-tracked independently of the game camera).
+- Trying to rotate the camera warped the view to a totally empty scene and no
+  scene interaction was possible.
+- Salon UI was visible on the hand (`GUIQuad`), and clicking the exit button
+  worked; the game played the result sequence and returned to the hotel.
+
+Log evidence (line/time approximate):
+
+- Entry ADV: `SceneLoaded:EstheticRoom:Additive` (map 16) at `[0118]`;
+  `ActionSceneInterp.OnDisable` at `[0119]` (roaming ADV ran as `TalkScene`).
+- `SceneLoaded:EstheticScene:Additive` at `[0135]`, then
+  `SceneLoaded:EstheticProc:Additive` at `[0136]`.
+- `Detected new camera Camera Action: MainCamera` / `Copying camera: Camera`;
+  two further `Camera Action: SubCamera` copies for the UI/effect cameras.
+- VRGUI captured both canvases: `Add EffectCanvas` and `Add Canvas`
+  (`ScreenSpaceCamera`).
+- Expected failure line present:
+  `[<HandleMainCameraCo>d__32.MoveNext] Unknown kind of main camera was added: Camera`
+  at `[0136]`; no plugin exceptions around the salon entry.
+- Exit/result: `CameraMap` copied and `ActionSceneInterp.OnDisable` at `[0185]`
+  (result ADV ran as `TalkScene`), then `ActionSceneInterp.ResetCamera` ->
+  `ResetCamera succeeded` at `[0192]` and `SceneLoaded:HotelLobby:Additive` at
+  `[0193]` (action scene restored successfully).
+- No `KKS_VR` exceptions during entry/salon/exit; log noise is from unrelated
+  mods (`Mod Bone Implantor`, `AAAPK`, mesh uv2 warnings, etc.).
+
+Interpretation:
+
+- "Looking around worked" is expected: VRGIN renders from the head-tracked VR
+  camera; the esthetic `Camera` had no plugin control component attached. The
+  initial above-female position came from the prior entry-ADV camera / VR rig
+  placement, not from a working esthetic camera.
+- The warp to an empty scene on camera rotation matches `CurrentScene` still
+  being `ActionScene` during the salon: `ActionSceneInput` handled the
+  touchpad/rotation input (`OnDirectionDown` Left/Right -> `SnapRotation` ->
+  `CameraToPlayer`) and moved the VR rig to the hidden action `Player`'s eye
+  position, while the map had been swapped to `EstheticRoom` (map 16). This
+  confirms the interpreter/input must be switched at `EstheticScene.Awake` and
+  that stale `ActionSceneInput`/`ActionSceneInterp` must not stay active.
+- UI capture and laser clicking work through the existing VRGIN
+  `VRGUI`/`GUIQuad` path; `Canvas` and `EffectCanvas` are both captured. Exit via
+  `btnExit` / result ADV / return to hotel works in the baseline.
+
+Still to verify in later implementation passes:
+
+1. `EstheticScene.Awake` hook timing with `Scene.NowSceneNames` and lazy manager
+   resolution; no exceptions when the `EstheticProc` scene loads/unloads.
+2. Pose/clothes/config buttons and the first-time `Tutorial.Category.Esthetic`
+   dialog through the laser/quad path (only exit was exercised in baseline), plus
+   `EstheticSpriteCtrl.uiCamera`-based point/heart UI effect alignment.
+3. New interpreter `CurrentScene` logging and camera-control checkpoint logs on a
+   build containing the implementation.
 
 ## Reproduce this recon offline
 
