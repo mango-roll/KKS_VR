@@ -31,6 +31,12 @@ namespace KK_VR.Interpreters
         private const float RubbingScale = 100f;
         private const float ContactMargin = 0.02f;
         private const int DownEdgeGraceFrames = 1;
+        // Reward sound (se_ks_est_02 via selist id 2) is 2.43s. Delay the pulse
+        // pattern 1.0s after completion, then count out 3/2/1 pulses; the longest
+        // sequence still finishes inside the clip (~1.9s).
+        private const float RewardStartDelay = 1.0f;
+        private const float RewardPulseSpacing = 0.45f;
+        private const ushort RewardMicroDuration = 3999;
 
         private static readonly bool[] _pressed = new bool[2];
         private static readonly bool[] _warnedHand = new bool[2];
@@ -48,9 +54,15 @@ namespace KK_VR.Interpreters
         private static bool _warnedOverflow;
         private static bool _warnedPointRumble;
         private static readonly IRumbleSession[] _pendingRubTicks = new IRumbleSession[2];
+        private static int _rewardPulsesLeft;
+        private static float _nextRewardPulseAt;
+        private static Controller _rewardController;
 
         internal static void Reset()
         {
+            _rewardPulsesLeft = 0;
+            _rewardController = null;
+            _nextRewardPulseAt = 0f;
             var hands = HandHolder.GetHands;
             for (int i = 0; i < 2; i++)
             {
@@ -98,12 +110,13 @@ namespace KK_VR.Interpreters
 
         /// <summary>
         /// Called when the game resolves the rub quality (0 = bingo/+3, 1 = almost/+2, 2 = none/+1).
-        /// Gives the active hand 2/1/0 haptic pulses so the result is readable without the UI.
+        /// Schedules 3/2/1 haptic pulses after a short delay so the result is readable
+        /// without the UI.
         /// </summary>
         internal static void OnPointResult(int bingo, bool isAddPoint)
         {
             var points = bingo <= 0 ? 3 : bingo == 1 ? 2 : 1;
-            var pulses = bingo <= 0 ? 2 : bingo == 1 ? 1 : 0;
+            var pulses = points;
             var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
             HandHolder hand = null;
             var hasHand = handIndex >= 0 && handIndex < 2 && TryGetHand(handIndex, out hand);
@@ -116,11 +129,6 @@ namespace KK_VR.Interpreters
             if (!isAddPoint)
             {
                 VRLog.Info("EstheticInputHooks: point result bingo = {0} ignored (no points awarded, 0 haptic pulses)", bingo);
-                return;
-            }
-            if (pulses <= 0)
-            {
-                VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points (0 haptic pulses)", bingo, points);
                 return;
             }
             if (!hasHand)
@@ -137,29 +145,25 @@ namespace KK_VR.Interpreters
                 }
                 return;
             }
-            controller.StartRumble(new HapticPattern(pulses));
-            VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points ({2} haptic pulses on hand {3})",
-                bingo, points, pulses, handIndex);
+            _rewardController = controller;
+            _rewardPulsesLeft = pulses;
+            _nextRewardPulseAt = Time.unscaledTime + RewardStartDelay;
+            VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points ({2} haptic pulses on hand {3} after {4:F2}s delay)",
+                bingo, points, pulses, handIndex, RewardStartDelay);
         }
 
-        private class HapticPattern : IRumbleSession
+        private static void TickRewardPulses()
         {
-            private const ushort RewardMicroDuration = 3999;
-            private const float PulseSpacing = 0.45f;
-            private readonly int _total;
-            private int _remaining;
-            public HapticPattern(int pulses)
+            if (_rewardPulsesLeft <= 0) return;
+            if (_rewardController == null)
             {
-                _total = pulses;
-                _remaining = pulses;
+                _rewardPulsesLeft = 0;
+                return;
             }
-            public bool IsOver => _remaining <= 0;
-            // Stronger click than the 1000us rub ticks so reward feedback stands out.
-            public ushort MicroDuration => RewardMicroDuration;
-            // First pulse fires immediately; later pulses are widely spaced so they can be counted.
-            public float MilliInterval => _remaining == _total || IsOver ? 0f : PulseSpacing;
-            public void Consume() { _remaining--; }
-            public int CompareTo(IRumbleSession other) => MicroDuration.CompareTo(other != null ? other.MicroDuration : (ushort)0);
+            if (Time.unscaledTime < _nextRewardPulseAt) return;
+            _rewardPulsesLeft--;
+            _nextRewardPulseAt = Time.unscaledTime + RewardPulseSpacing;
+            _rewardController.StartRumble(new RumbleImpulse(RewardMicroDuration));
         }
 
         /// <summary>
@@ -195,6 +199,7 @@ namespace KK_VR.Interpreters
         internal static void Tick()
         {
             SyncHeldState();
+            TickRewardPulses();
 
             var moved = 0f;
             for (int i = 0; i < 2; i++)

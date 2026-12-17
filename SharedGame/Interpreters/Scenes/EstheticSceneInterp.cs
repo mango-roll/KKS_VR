@@ -539,6 +539,7 @@ namespace KK_VR.Interpreters
             _procUnloaded = true;
             _unloadedAt = Time.unscaledTime;
             RestoreHandPhysics();
+            EstheticInputHooks.Reset();
             _manager = null;
             _proc = null;
             _camera = null;
