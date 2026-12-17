@@ -118,10 +118,23 @@ namespace KK_VR.Interpreters
             private int _remaining;
             public HapticPattern(int pulses) { _remaining = pulses; }
             public bool IsOver => _remaining <= 0;
-            public ushort MicroDuration => 1000;
-            public float MilliInterval => 160f;
+            public ushort MicroDuration => 3000;
+            public float MilliInterval => 280f;
             public void Consume() { _remaining--; }
             public int CompareTo(IRumbleSession other) => MicroDuration.CompareTo(other != null ? other.MicroDuration : (ushort)0);
+        }
+
+        /// <summary>
+        /// Light periodic tick while rubbing is actually registering (gauge increasing),
+        /// so contact/movement feedback exists before the gauge fills.
+        /// </summary>
+        internal static void PulseRubTick()
+        {
+            var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
+            if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand)) return;
+            var controller = hand.Controller;
+            if (controller == null) return;
+            controller.StartRumble(new RumbleImpulse(1000));
         }
 
         /// <summary>
@@ -361,8 +374,12 @@ namespace KK_VR.Interpreters
                 if (!_warnedHitBuild)
                 {
                     _warnedHitBuild = true;
-                    VRLog.Warn("EstheticInputHooks: contact collider {0} but no raycast hit (point={1}, dist={2:F3}, sample={3})",
-                        bestCollider.name, bestPoint, bestLocalDistance, bestSample);
+                    var rb = hand.GetComponent<Rigidbody>();
+                    VRLog.Warn("EstheticInputHooks: contact collider {0} but no raycast hit (point={1}, dist={2:F3}, sample={3}; kinematic={4}, velocity={5}, layerIgnore={6})",
+                        bestCollider.name, bestPoint, bestLocalDistance, bestSample,
+                        rb != null ? rb.isKinematic.ToString() : "null",
+                        rb != null ? rb.velocity.ToString() : "null",
+                        Physics.GetIgnoreLayerCollision(10, 25));
                 }
                 return false;
             }

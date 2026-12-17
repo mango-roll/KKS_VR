@@ -2,6 +2,7 @@
 using Esthetic;
 using KK_VR.Holders;
 using Manager;
+using System.Collections.Generic;
 using UnityEngine;
 using VRGIN.Core;
 
@@ -48,10 +49,15 @@ namespace KK_VR.Interpreters
         private bool _restoreLayerIgnore;
         private readonly CollisionDetectionMode[] _oldHandCollisionModes = new CollisionDetectionMode[2];
         private bool _setHandContinuous;
+        private readonly CapsuleCollider[] _handFrictionColliders = new CapsuleCollider[2];
+        private readonly PhysicMaterial[] _oldHandMaterials = new PhysicMaterial[2];
+        private PhysicMaterial _salonHandMaterial;
         private bool _hitBodyFrozen;
         private bool _warnedHitBody;
         private float _hitBodyUnfreezeAt = -1f;
         private EstheticManager.Pose _frozenPose;
+        private float _lastFeedbackGauge;
+        private float _nextRubHapticAt;
 
         private bool _stateLogged;
         private EstheticManager.ModeOil _lastModeOil;
@@ -83,13 +89,22 @@ namespace KK_VR.Interpreters
 
             // Physical touch: hands must be dynamic bodies so they collide with the salon body.
             HandHolder.SetKinematic(false);
+            HandHolder.VelocityMove = true;
+            _salonHandMaterial = new PhysicMaterial("SalonHand")
+            {
+                dynamicFriction = 0f,
+                staticFriction = 0f,
+                bounciness = 0f,
+                frictionCombine = PhysicMaterialCombine.Minimum,
+                bounceCombine = PhysicMaterialCombine.Minimum
+            };
             var layerIgnored = Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer);
             if (layerIgnored)
             {
                 Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, false);
                 _restoreLayerIgnore = true;
             }
-            VRLog.Info("EstheticScene: hands dynamic, hand/hitbody layer collision ignored was {0}, now {1}",
+            VRLog.Info("EstheticScene: hands dynamic velocity-move, hand/hitbody layer collision ignored was {0}, now {1}",
                 layerIgnored, Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer));
 
             var hands = HandHolder.GetHands;
@@ -113,6 +128,14 @@ namespace KK_VR.Interpreters
                     VRLog.Info("EstheticScene: hand {0} rb.isKinematic = {1}, detection = {2} (was {3}), layer = {4}, colliders = {5} (enabled = {6}, triggers = {7})",
                         i, rb.isKinematic, rb.collisionDetectionMode, _oldHandCollisionModes[i], hand.gameObject.layer,
                         colliders.Length, enabled, triggers);
+                    foreach (var capsule in hand.GetComponents<CapsuleCollider>())
+                    {
+                        if (capsule.isTrigger) continue;
+                        _handFrictionColliders[i] = capsule;
+                        _oldHandMaterials[i] = capsule.material;
+                        capsule.material = _salonHandMaterial;
+                        break;
+                    }
                 }
                 else
                 {
@@ -147,6 +170,21 @@ namespace KK_VR.Interpreters
                     }
                 }
                 _setHandContinuous = false;
+            }
+            HandHolder.VelocityMove = false;
+            for (int i = 0; i < 2; i++)
+            {
+                if (_handFrictionColliders[i] != null)
+                {
+                    _handFrictionColliders[i].material = _oldHandMaterials[i];
+                    _handFrictionColliders[i] = null;
+                    _oldHandMaterials[i] = null;
+                }
+            }
+            if (_salonHandMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_salonHandMaterial);
+                _salonHandMaterial = null;
             }
             EstheticInputHooks.Reset();
             _manager = null;
@@ -282,24 +320,25 @@ namespace KK_VR.Interpreters
 
         private void UpdateHitBodyColliders()
         {
-            if (_proc == null || !_proc.enabled) return;
-            if (!_hitBodyFrozen)
+            var pose = _manager.NowPose;
+            if (pose != _frozenPose)
             {
-                if (_hitBodyUnfreezeAt >= 0f && Time.unscaledTime < _hitBodyUnfreezeAt) return;
-                // The pose animation has settled by the time EstheticProc enables itself (after fade/tutorial).
-                FreezeHitBodyColliders();
-                _hitBodyFrozen = true;
-                _hitBodyUnfreezeAt = -1f;
-                _frozenPose = _manager.NowPose;
-            }
-            else if (_manager.NowPose != _frozenPose)
-            {
-                _frozenPose = _manager.NowPose;
+                _frozenPose = pose;
                 _hitBodyFrozen = false;
                 _hitBodyUnfreezeAt = Time.unscaledTime + 0.8f;
                 SetHitBodyForceUpdate(true);
-                VRLog.Info("EstheticScene: pose changed to {0}, refreshing hit body colliders before freezing", _frozenPose);
+                if (pose != EstheticManager.Pose.none)
+                {
+                    VRLog.Info("EstheticScene: pose changed to {0}, refreshing hit body colliders before freezing", pose);
+                }
             }
+            if (_hitBodyFrozen || pose == EstheticManager.Pose.none) return;
+            if (_hitBodyUnfreezeAt >= 0f && Time.unscaledTime < _hitBodyUnfreezeAt) return;
+            var female = _manager.Female;
+            if (female == null || female.objHitBody == null) return;
+            FreezeHitBodyColliders();
+            _hitBodyFrozen = true;
+            _hitBodyUnfreezeAt = -1f;
         }
 
         private void SetHitBodyForceUpdate(bool state)
@@ -346,8 +385,9 @@ namespace KK_VR.Interpreters
                 if (c.isTrigger) triggers++;
                 if (c.convex) convex++;
             }
-            VRLog.Info("EstheticScene: froze hit body colliders (helpers = {0}, active updated = {1}, colliders = {2}, enabled active = {3}, convex = {4}, triggers = {5}, layer = {6}{7})",
-                helpers.Length, activeHelpers, colliders.Length, enabled, convex, triggers, layer, layerMixed ? " mixed" : "");
+            VRLog.Info("EstheticScene: froze hit body colliders (helpers = {0}, active updated = {1}, colliders = {2}, enabled active = {3}, convex = {4}, triggers = {5}, layer = {6}{7}, layerIgnoreNow = {8})",
+                helpers.Length, activeHelpers, colliders.Length, enabled, convex, triggers, layer, layerMixed ? " mixed" : "",
+                Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer));
         }
 
         private void IgnoreHandCollisions(GameObject camHitBody)
@@ -433,6 +473,17 @@ namespace KK_VR.Interpreters
                 VRLog.Info("EstheticScene: gauge bucket {0} at {1:F1} ({2:F1}s after oiling start, touch = {3}, isHalfPointOver = {4})",
                     gaugeBucket * 25, gauge, Time.unscaledTime - _oilingStartedAt, touchKind, _manager.IsHalfPointOver);
             }
+
+            // Light periodic tick while the gauge is actually increasing during oiling.
+            if (mode == EstheticManager.Mode.oiling && modeOil == EstheticManager.ModeOil.oiling && gauge > _lastFeedbackGauge + 0.01f)
+            {
+                if (Time.unscaledTime >= _nextRubHapticAt)
+                {
+                    _nextRubHapticAt = Time.unscaledTime + 0.12f;
+                    EstheticInputHooks.PulseRubTick();
+                }
+            }
+            _lastFeedbackGauge = gauge;
         }
 
         private void OnManagerUnloaded()
@@ -448,6 +499,8 @@ namespace KK_VR.Interpreters
             _hitBodyFrozen = false;
             _hitBodyUnfreezeAt = -1f;
             _warnedHitBody = false;
+            _lastFeedbackGauge = 0f;
+            _nextRubHapticAt = 0f;
 
             var procSceneLoaded = Manager.Scene.GetScene("EstheticProc").isLoaded;
             var current = KoikGameInterp.CurrentScene;

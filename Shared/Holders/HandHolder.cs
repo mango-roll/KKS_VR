@@ -43,6 +43,12 @@ namespace KK_VR.Holders
                 inst._rigidBody.isKinematic = state;
             }
         }
+
+        /// <summary>
+        /// When true, hands are moved by velocity instead of Rigidbody.MovePosition so
+        /// contacts with the salon hit body are resolved by the physics solver.
+        /// </summary>
+        internal static bool VelocityMove { get; set; }
         internal static List<HandHolder> GetHands => _instances;
         private readonly int[] _itemIDs = [0, 2, 5, 7, 9, 11];
         internal static HandHolder GetHand(int index) => _instances[index];
@@ -349,8 +355,22 @@ namespace KK_VR.Holders
         {
             if (_itemLag == null)
             {
-                _rigidBody.MoveRotation(_controller.rotation);
-                _rigidBody.MovePosition(_controller.TransformPoint(_activeOffsetPos));
+                if (VelocityMove)
+                {
+                    var targetPos = _controller.TransformPoint(_activeOffsetPos);
+                    var velocity = (targetPos - _rigidBody.position) / Time.fixedDeltaTime;
+                    if (velocity.sqrMagnitude > 144f)
+                    {
+                        velocity = velocity.normalized * 12f;
+                    }
+                    _rigidBody.velocity = velocity;
+                    _rigidBody.MoveRotation(_controller.rotation);
+                }
+                else
+                {
+                    _rigidBody.MoveRotation(_controller.rotation);
+                    _rigidBody.MovePosition(_controller.TransformPoint(_activeOffsetPos));
+                }
             }
         }
 
