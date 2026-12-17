@@ -37,7 +37,8 @@ namespace KK_VR.Patches
             {
                 return;
             }
-            EstheticInputHooks.OnPointResult(__result);
+            var manager = Manager.EstheticManager.Instance;
+            EstheticInputHooks.OnPointResult(__result, manager != null && manager.IsAddPoint);
         }
     }
 

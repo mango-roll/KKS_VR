@@ -116,6 +116,27 @@ namespace KK_VR.Camera
             if (__instance == null) return;
             EstheticCameraControl.PlaceOnCameraDataLoad(__instance);
         }
+
+        /// <summary>
+        /// EstheticCamera keeps a list of colliders touching its view trigger and still
+        /// receives trigger callbacks while disabled. When a collider in that list gets
+        /// destroyed, its Find(x => x.name == ...) throws every physics frame. The list is
+        /// only used by LateUpdate/VanishProc, which don't run while the component is
+        /// disabled by EstheticCameraControl, so skip the bookkeeping then.
+        /// </summary>
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(EstheticCamera), "OnTriggerEnter")]
+        private static bool OnTriggerEnterPrefix(EstheticCamera __instance)
+        {
+            return __instance != null && __instance.enabled;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(EstheticCamera), "OnTriggerStay")]
+        private static bool OnTriggerStayPrefix(EstheticCamera __instance)
+        {
+            return __instance != null && __instance.enabled;
+        }
     }
 }
 #endif

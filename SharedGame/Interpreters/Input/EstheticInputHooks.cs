@@ -4,6 +4,7 @@ using Esthetic;
 using KK_VR.Holders;
 using UnityEngine;
 using Valve.VR;
+using VRGIN.Controls;
 using VRGIN.Core;
 using VRGIN.Helpers;
 
@@ -46,9 +47,25 @@ namespace KK_VR.Interpreters
         private static bool _warnedHitBuild;
         private static bool _warnedOverflow;
         private static bool _warnedPointRumble;
+        private static readonly IRumbleSession[] _pendingRubTicks = new IRumbleSession[2];
 
         internal static void Reset()
         {
+            var hands = HandHolder.GetHands;
+            for (int i = 0; i < 2; i++)
+            {
+                var pending = _pendingRubTicks[i];
+                if (pending == null) continue;
+                _pendingRubTicks[i] = null;
+                if (hands.Count > i && hands[i] != null)
+                {
+                    var controller = hands[i].Controller;
+                    if (controller != null)
+                    {
+                        controller.StopRumble(pending);
+                    }
+                }
+            }
             _pressed[0] = false;
             _pressed[1] = false;
             _warnedHand[0] = false;
@@ -83,22 +100,34 @@ namespace KK_VR.Interpreters
         /// Called when the game resolves the rub quality (0 = bingo/+3, 1 = almost/+2, 2 = none/+1).
         /// Gives the active hand 2/1/0 haptic pulses so the result is readable without the UI.
         /// </summary>
-        internal static void OnPointResult(int bingo)
+        internal static void OnPointResult(int bingo, bool isAddPoint)
         {
             var points = bingo <= 0 ? 3 : bingo == 1 ? 2 : 1;
             var pulses = bingo <= 0 ? 2 : bingo == 1 ? 1 : 0;
+            var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
+            HandHolder hand = null;
+            var hasHand = handIndex >= 0 && handIndex < 2 && TryGetHand(handIndex, out hand);
+            var controller = hasHand ? hand.Controller : null;
+            if (controller != null)
+            {
+                // Drop any rub tick still queued so it doesn't blur the reward pattern.
+                CancelPendingRubTick(handIndex, controller);
+            }
+            if (!isAddPoint)
+            {
+                VRLog.Info("EstheticInputHooks: point result bingo = {0} ignored (no points awarded, 0 haptic pulses)", bingo);
+                return;
+            }
             if (pulses <= 0)
             {
                 VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points (0 haptic pulses)", bingo, points);
                 return;
             }
-            var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
-            if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand))
+            if (!hasHand)
             {
                 VRLog.Warn("EstheticInputHooks: point result bingo = {0} (+{1}) but no hand for rumble", bingo, points);
                 return;
             }
-            var controller = hand.Controller;
             if (controller == null)
             {
                 if (!_warnedPointRumble)
@@ -115,11 +144,20 @@ namespace KK_VR.Interpreters
 
         private class HapticPattern : IRumbleSession
         {
+            private const ushort RewardMicroDuration = 3999;
+            private const float PulseSpacing = 0.45f;
+            private readonly int _total;
             private int _remaining;
-            public HapticPattern(int pulses) { _remaining = pulses; }
+            public HapticPattern(int pulses)
+            {
+                _total = pulses;
+                _remaining = pulses;
+            }
             public bool IsOver => _remaining <= 0;
-            public ushort MicroDuration => 3000;
-            public float MilliInterval => 280f;
+            // Stronger click than the 1000us rub ticks so reward feedback stands out.
+            public ushort MicroDuration => RewardMicroDuration;
+            // First pulse fires immediately; later pulses are widely spaced so they can be counted.
+            public float MilliInterval => _remaining == _total || IsOver ? 0f : PulseSpacing;
             public void Consume() { _remaining--; }
             public int CompareTo(IRumbleSession other) => MicroDuration.CompareTo(other != null ? other.MicroDuration : (ushort)0);
         }
@@ -134,7 +172,21 @@ namespace KK_VR.Interpreters
             if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand)) return;
             var controller = hand.Controller;
             if (controller == null) return;
-            controller.StartRumble(new RumbleImpulse(1000));
+            CancelPendingRubTick(handIndex, controller);
+            var impulse = new RumbleImpulse(1000);
+            _pendingRubTicks[handIndex] = impulse;
+            controller.StartRumble(impulse);
+        }
+
+        private static void CancelPendingRubTick(int handIndex, Controller controller)
+        {
+            var pending = _pendingRubTicks[handIndex];
+            if (pending == null) return;
+            _pendingRubTicks[handIndex] = null;
+            if (controller != null)
+            {
+                controller.StopRumble(pending);
+            }
         }
 
         /// <summary>
@@ -395,6 +447,11 @@ namespace KK_VR.Interpreters
                         }
                     }
                 }
+            }
+            if (!foundHit && TryGetSurfaceHitFromInside(bestCollider, bestSample, out var retryHit, out _))
+            {
+                hit = retryHit;
+                foundHit = true;
             }
             if (!foundHit)
             {
