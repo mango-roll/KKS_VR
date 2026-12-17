@@ -10,22 +10,85 @@ Goal: make the KKS oil-massage ("salon" / esthetic) scene usable in VR (look aro
 
 ## Known facts (recon starting point)
 
-- KKS-only content. KKS `Assembly-CSharp` has:
-  - `EstheticScene` (global namespace, the persistent root in the main/action scene: `player`, `data`, `cameras`, `finishADV`, `ResultTalk`, `LoadADVInfo`). `Start` is the entry coroutine: load additive `"EstheticProc"` scene (`Scene.LoadReserveAsyncForget("EstheticProc", isAdd: true)`) → wait `EstheticManager.EndKind == End.end` and exit dialog closed → read `FinishADV` → fade → `_proc.ResetScene()` → disable proc → unload scene → `ResultTalk()` result ADV → `EstheticADVCameraSetting(false)` → unload again. `Awake`/`OnDestroy` are private `void` and are the best lifecycle hooks.
-  - `EstheticProc` (global namespace, in the additive scene): per-girl state machine (`MainProc`, `OilingProc`, `OilingCamera`, `Oiling`, `DrippingProc`, `PoseChange`, `SetIcon`, `SetShortcutKey`, `EndAsync`). `Start` is `async UniTask` and waits for `EstheticManager.isStart`; it also locates its root via `Scene.GetRootGameObjects("EstheticScene")[0]`. So `EstheticProc` is not present at the instant `EstheticScene` starts — the interpreter must resolve it lazily with null guards.
-  - `Manager.EstheticManager` (namespace `Manager`, `Singleton<EstheticManager>`): central state with nested enums `EstheticManager.Mode`, `ModeOil`, `Pose`, `End`; fields/properties `EstheticMode`, `EstheticModeOil`, `TouchKind`, `IsTouch`, `OilRemainings`, `OilShoot`, `EstheticGauge`, `Points`, `Icons`, `IsBodyAction`, `PoseChange`, `EndKind`, `FinishADV`, `CamCtrl`; static `isStart` readiness flag; methods `GetOilIcon`, `InitOil`, `IsNowOilShoot`, `SetPoint`.
-  - `Esthetic.EstheticHandCtrl`: `GetOnMouseCollider` calls `Physics.RaycastAll(EstheticManager.CamCtrl.thisCmaera.ScreenPointToRay(Input.mousePosition))`, early-returns if `EventSystem.current.IsPointerOverGameObject()`, picks the nearest collider tagged `esthetic/*`, maps tags to `ColliderKind` (`mune/hara/haraUnder` × `F/B` × `L/R`, `none = -1`); returns `HitColliderInfo { kind, hit }`. Also handles oil effects.
-  - `Esthetic.EstheticCameraBase` / `Esthetic.EstheticCamera`: mouse-driven camera (`InputMouseProc`, `InputMouseWheelZoomProc`, `InputKeyProc`, `InputTouchProc`, `isControlNow`, `thisCmaera`, `NoCtrlCondition`/`KeyCondition`/`ZoomCondition`). `EstheticCamera` sits on `Camera.main` (tag `MainCamera`), `LateUpdate` always calls `CameraUpdate()` which overwrites the transform from `CamDat`/`transBase` and calls the `Input*Proc` methods. `EstheticProc.Start` sets `Sound.Listener = em.CamCtrl.thisCmaera.transform` and builds `NoCtrlCondition`/`KeyCondition` from `IsCameraMove()` (which blocks control while `EndKind != none`, clothes window open, `EstheticModeOil != camera`, shortcut/tutorial active). `ResultTalk` destroys `EstheticCamera` on `Camera.main` before the result ADV.
-  - `Esthetic.EstheticSpriteCtrl`: uGUI body UI, oil drops, pose-change UI; pose-change/exit/config/clothes are uGUI `Button`s wired in `Start` (`btnPoseChanges` → `poseChangeAction`, `btnExit` → `endAction`/`EndAsync`, `btnClothes` → `clothesCtrl`, config button) plus F2/Escape shortcuts via `SetShortcutKey`.
-  - Other: `Esthetic.EstheticReaction`, `EstheticVoiceCtrl`, `EstheticEyeNeck`, `EstheticSeCtrl`, `EstheticHitCollisionEnableCtrl`, `Esthetic.OilShoot`. KK has **zero** `Esthetic*` types.
+- KKS-only content. Detailed decompilation notes with line references are in
+  [`doc/salon-recon.md`](doc/salon-recon.md). Summary:
+  - Scenes: additive `"EstheticScene"` (build `level12`) has one root object
+    `EstheticScene` (script only). Additive `"EstheticProc"` (build `level13`)
+    owns everything else: `Main`/`Component` (systems, `EstheticManager`,
+    `EstheticProc`, hand/UI/reaction scripts), `Obi`, `OilObject`, and
+    `CameraBase` → `Camera` (name `"Camera"`, tag `MainCamera`, `EstheticCamera`
+    component). Two UI cameras/canvases (`Canvas`, `EffectCanvas`,
+    ScreenSpaceCamera) also live there. Unloading `"EstheticProc"` destroys
+    `EstheticManager`, `EstheticCamera`, UI and `EstheticProc`; the salon female
+    clone and `transBase` are parented under the `EstheticScene` root and
+    survive until `"EstheticScene"` is unloaded at the very end.
+  - Entry: `ActionPoint` type `エステ` optionally runs entry ADV 61/62 (existing
+    roaming ADV path) → `ActionScene.ChangeEsthetic` hides Player/NPCs, creates
+    `OpenEstheticData` on `commonSpace`, loads `"EstheticScene"` additively,
+    deactivates action `nowCamera`, waits for salon end. `EstheticScene.Awake`
+    registers ADV param; `EstheticScene.Start` loads `"EstheticProc"` additively,
+    waits for `EstheticProc`, waits `EstheticManager.EndKind == End.end` and
+    `ExitDialog.active == false`, then `ResetScene`, disables proc, unloads
+    `"EstheticProc"`, runs `ResultTalk()` result ADV, restores female state,
+    unloads `"EstheticScene"`. `ActionScene.ChangeEsthetic` then restores the
+    action scene/camera.
+  - `EstheticProc.Start` is `async UniTask`, waits `EstheticManager.isStart`,
+    optionally `Map.Change(16)`, creates the female clone under the
+    `EstheticScene` root, runs `Init` (positions female/`transBase`, loads camera
+    data via `EstheticCamera.CameraDataLoad` → `CameraUpdate`, wires
+    `SpriteCtrl.endAction`/`poseChangeAction`/`openConfigAction`), enables itself
+    after fade/tutorial. `EstheticManager.Start` (the object created with the
+    `EstheticProc` scene) initializes and sets `isStart = true`.
+  - State machine: `DrippingProc` (hover body → `TouchKind`; LMB click pours oil
+    if `TouchKind != none` → `dripping_wait`; `dripping_wait` waits for
+    `OilShoot.IsOilEnable == false` → `oiling`), `OilingProc` →
+    `OilingCamera` (LMB down over body while `EstheticModeOil == camera` starts
+    oiling) / `Oiling` (`Mouse X/Y` vector magnitude adds gauge only while hit
+    area == `TouchKind`; gauge max → reaction/points → `dripping`; LMB up →
+    `EstheticModeOil = camera`). `PoseChangeProcAsync` handles pose-switch voice
+    wait and `EstheticProc.PoseChange`; `EndAsync` sets `EndKind` and computes
+    `FinishADV`; `ResetScene` restores scene state.
+  - Exit is reachable only through the uGUI `btnExit` in `EstheticSpriteCtrl`
+    (`endAction` → `EndAsync`); `btnPoseChanges[0/1]`, `btnClothes`, `btnConfig`
+    are also uGUI buttons wired in `EstheticSpriteCtrl.Start`. Keyboard
+    shortcuts in `EstheticProc.SetShortcutKey` (`Illusion.Component.ShortcutKey`,
+    Esc/F1/F2/F5/F11/1/2/3/6/7) are not reachable from VR controllers (no
+    keyboard injection exists in the plugin). `ExitDialog` in
+    `EstheticProcEndWait` is the generic OS-quit confirmation overlap, not a
+    salon exit dialog.
+  - `Esthetic.EstheticHandCtrl.GetOnMouseCollider` raycasts from the camera
+    through `Input.mousePosition` (`Physics.RaycastAll`), early-returns if
+    `EventSystem.current.IsPointerOverGameObject()`, picks nearest collider with
+    tag containing `"esthetic/"`, maps the 12 tags to `ColliderKind` and returns
+    `HitColliderInfo { kind, hit }`.
+  - `Esthetic.EstheticCameraBase` / `EstheticCamera`: `LateUpdate` polls mouse
+    buttons/`Mouse X/Y`, wheel, touch, keyboard (gated by `NoCtrlCondition` /
+    `KeyCondition` / `ZoomCondition`; `IsCameraMove()` blocks while
+    `Scene.IsOverlap`, `Shortcut`/`Tutorial` scene, `EndKind != none`, clothes
+    window open or `EstheticModeOil != camera`), always calls `CameraUpdate()`
+    which writes the transform from `CamDat`/`transBase`, updates cursor lock
+    and map-vanish renderers. `EstheticProc.Start` sets `Sound.Listener` to the
+    camera transform. Camera object is named `"Camera"`, not `EstheticCamera`.
+  - Result ADV does **not** use `EstheticCamera`: `"EstheticProc"` is unloaded
+    before `ResultTalk`, so `Camera.main` is null; `ADVScene.Init` instantiates
+    the `ActionCamera` prefab named `"FrontCamera"` and the existing
+    `ActionCameraControl`/ADV hooks handle it. No custom result-ADV camera
+    handoff is needed; `EstheticSceneInterp` still stays active through result
+    ADV until `EstheticScene.OnDestroy` and must tolerate destroyed manager/camera
+    refs.
+  - Other components: `Esthetic.EstheticSpriteCtrl`, `EstheticReaction`,
+    `EstheticVoiceCtrl`, `EstheticEyeNeck`, `EstheticSeCtrl`,
+    `EstheticHitCollisionEnableCtrl`, `Esthetic.OilShoot`; KK has **zero**
+    `Esthetic*` types.
 - Repo has zero references to any of it. Issue #18 ("Cannot apply massage oil") is therefore a missing scene integration, not a broken handler.
 - Why it fails:
-  - KKAPI 1.41.0 exposes no salon/esthetic hook — only generic `GameCustomFunctionController` (`OnStartH`/`OnEndH` are H-scene-specific) — so `InterpreterHooks` cannot detect the salon. Scene entry must be hooked via Harmony on `EstheticScene.Awake` (and exit via `EstheticScene.OnDestroy`); confirm `Awake` covers entry including the result ADV.
-  - `DetectScene` knows only Talk/Action; `ActionScene` persists during the salon (`EstheticProc.ResetScene` uses `SingletonInitializer<ActionScene>.instance`), so `DetectScene` would report `ActionScene` (or `TalkScene` while `ActionScene.instance.AdvScene.isActiveAndEnabled` during entry/exit ADV), reusing the wrong interpreter/input. Appending `SceneType.EstheticScene` after `HScene` also stops `UpdateScene` polling while active (it polls only while `CurrentScene < TalkScene`).
-  - Gameplay input is not only `GetOnMouseCollider`: clicks and rubbing are read directly from `Input` in several places — `EstheticProc.DrippingProc` (`Input.GetMouseButtonDown(0)` / `GetMouseButton(0)`), `OilingCamera` (`GetMouseButtonDown(0)`), `Oiling` (`Input.GetAxis("Mouse X"/"Mouse Y")`, `GetMouseButton(0)`) — and the camera polls `Input*Proc`. Patching only `GetOnMouseCollider` will not make pour/rub/clicks work.
-  - The esthetic camera is not `CameraControl_Ver2`, so `HandleMainCameraCo` logs `Unknown kind of main camera was added: EstheticCamera` (or similar) and attaches no camera component.
+  - KKAPI 1.41.0 exposes no salon/esthetic hook — only generic `GameCustomFunctionController` (`OnStartH`/`OnEndH` are H-scene-specific) — so `InterpreterHooks` cannot detect the salon. Scene entry/exit hooks are Harmony patches on private `EstheticScene.Awake` (entry) and `EstheticScene.OnDestroy` (exit); `EstheticScene` scene stack entry is pushed before `Awake`, so hook ordering is safe.
+  - `DetectScene` knows only Talk/Action; `ActionScene` persists during the salon (`EstheticProc.ResetScene`/`EstheticManager.Start` use `ActionScene`), and `ActionScene.AdvScene` is active during entry/result ADV, so `DetectScene` would report `ActionScene`/`TalkScene` and reuse the wrong interpreter/input. Appending `SceneType.EstheticScene` after `HScene` also stops `UpdateScene` polling while active (`UpdateScene` polls only while `CurrentScene < TalkScene`).
+  - Gameplay input is not only `GetOnMouseCollider`: `EstheticProc.DrippingProc` reads `Input.GetMouseButtonDown(0)` / `GetMouseButton(0)`, `OilingCamera` reads `GetMouseButtonDown(0)`, `Oiling` reads `Input.GetAxis("Mouse X"/"Mouse Y")` and `GetMouseButton(0)`, and `EstheticCameraBase` polls mouse/wheel/touch/keyboard. Patching only `GetOnMouseCollider` will not make pour/rub/clicks work. `EventSystem.current.IsPointerOverGameObject()` (used by `GetOnMouseCollider`) can also stay true after UI laser clicks and would block body touch if kept.
+  - The esthetic camera is not `CameraControl_Ver2` and is named `"Camera"`; current `HandleMainCameraCo` logs `Unknown kind of main camera was added: Camera` and attaches no camera component.
+  - The salon's controls are uGUI `Button`s (pose/clothes/exit/config) rendered through VRGIN's `VRGUI`/`GUIQuad` + existing laser/`VR.Input.Mouse` path; exit is only reachable via `btnExit`, so UI reachability is required (first-time `Tutorial.Category.Esthetic` dialog also needs to be dismissible).
 - Entering the salon for tests: get a follower and use the bed behind the hotel (per issue comments). Commenters also call it "Salon".
-- Offline API inspection (dnSpyEx, NuGet `Assembly-CSharp.dll`, `PEReader`): see `AGENTS.md` "Dev / deploy / debug loop". The NuGet stub has empty method bodies; use the real game `Assembly-CSharp.dll` under the KKS install for logic/IL.
+- Offline API inspection (dnSpyEx, NuGet `Assembly-CSharp.dll`, `PEReader`): see `AGENTS.md` "Dev / deploy / debug loop". The NuGet stub has empty method bodies; use the real game `Assembly-CSharp.dll` under the KKS install for logic/IL. Scene hierarchy/poses can be read with UnityPy from `KoikatsuSunshine_Data\level12` / `level13`; camera list text assets are in `abdata\esthetic\list\camera\00.unity3d`.
 
 ## Integration approach — extend the existing framework, don't reimplement
 
@@ -33,19 +96,20 @@ Scene handling stays isolated in the existing interpreter pattern; everything el
 
 | Need | Reuse | New glue only |
 |---|---|---|
-| Lifecycle | `KoikGameInterp.StartScene`/`EndScene` + `SceneType` (append after `HScene`), `SceneInterpreter` | `EstheticSceneInterp` `#if KKS`; Harmony `EstheticPatches` on `EstheticScene.Awake`/`OnDestroy` (no KKAPI hook exists) with lazy, null-guarded lookup of `EstheticProc`/`EstheticManager`; resolve/clear stale Action/Talk interp (`DetectScene` interaction) |
-| Controller input | `GameplayTool` → `SceneInput` (button routing, `InputState`, wait/timing list, `OnTrigger`/`OnGrip`/`OnGripMove`) | `EstheticSceneInput : SceneInput` mapping trigger/hand to the scene's touch/oil actions and bridging mouse button/axis state (pour, rub, clicks) to the game's direct `Input` reads |
-| Hands & body contact | `HandHolder` (visuals, rigidbody, item colliders), `Handler`/`ItemHandler`/`ControllerTracker` touch-detection pattern, `SceneExtras` body colliders, `VRBoop` | Esthetic-specific handler/tracker only if body hits must come from physical contact; otherwise no new collision system |
-| Camera | `CameraMover.Instance.MoveTo`, `CameraControlControl` (disable mouse camera, mirror VR head onto its transform), `ActionCameraControl` for scripted moves, `SmoothMover` | `EstheticCameraControl` analogue attached at the `HandleMainCameraCo` branch for the esthetic camera; handle `EstheticCamera.LateUpdate` overwrite, `Sound.Listener`, and the result-ADV camera handoff (`ResultTalk` destroys `EstheticCamera`) |
-| UI / ADV | Existing `KoikMenuHandler` laser + `VR.Input.Mouse` for uGUI, VRGIN GUI quad handling, `GameplayTool` menu arbitration | None unless a scene element isn't reachable through the existing UI path; verify `EstheticSpriteCtrl` buttons (pose/clothes/exit/config) and F2/Escape shortcuts are reachable and not blocked by `NoCtrlCondition`/`EventSystem` pointer guard |
-| Scene actions / state | Game's own `EstheticManager`/`EstheticProc`/`OilShoot` methods and `ColliderKind`/hit data; plugin precedent of synthetic input/direct state (`HSceneInput`, `HScenePatches`, `HandCtrlHooks`) | Patches that feed VR hit/button/axis data into the scene's own input reads or trigger its own transitions (`PoseChange`, `EndAsync` via `EstheticSpriteCtrl` actions) |
+| Lifecycle | `KoikGameInterp.StartScene`/`EndScene` + `SceneType` (append after `HScene`), `SceneInterpreter` | `EstheticSceneInterp` `#if KKS`; Harmony `EstheticPatches` on private `EstheticScene.Awake`/`OnDestroy` (no KKAPI hook exists) with lazy, null-guarded lookup of `EstheticManager`/`EstheticProc`/camera (in later `EstheticProc` scene, gone before result ADV); replaces stale Action/Talk interp (`DetectScene` interaction) |
+| Controller input | `GameplayTool` → `SceneInput` (button routing, `InputState`, wait/timing list, `OnTrigger`/`OnGrip`/`OnGripMove`) | `EstheticSceneInput : SceneInput` tracking trigger press/hold (consume trigger so it doesn't fall through to `GripMove`), plus static `EstheticInputHooks` feeding synthetic mouse buttons/axes from controller/hand state |
+| Hands & body contact | `HandHolder` (visuals, rigidbody, item colliders), `Handler`/`ItemHandler`/`ControllerTracker` touch-detection pattern, `SceneExtras` body colliders, `VRBoop` | Esthetic hit computed from VR hand/controller ray into `esthetic/*` colliders (recommended first slice, reuse `HandHolder` transforms); only use physical hand collider/`Handler` if raycast aiming is unsatisfactory; no new collision framework. Watch convex `objHitBody` MeshColliders + hand physics colliders for jitter |
+| Camera | `CameraMover.Instance.MoveTo`, `CameraControlControl` (disable mouse camera, mirror VR head onto its transform), `ActionCameraControl` for scripted moves, `SmoothMover` | `EstheticCameraControl` attached in the `HandleMainCameraCo` branch: disable `EstheticCamera` (stops `CameraUpdate` overwrite/mouse camera/cursor lock; `isControlNow` stays false), mirror VR head; initial placement from `EstheticCamera.CameraDataLoad` postfix / post-`EstheticProc.Init` pose; `Sound.Listener` follows camera transform. Result ADV uses existing `FrontCamera` + `ActionCameraControl` path (no custom handoff) |
+| UI / ADV | Existing `KoikMenuHandler` laser + `VR.Input.Mouse` for uGUI, VRGIN `VRGUI` canvas capture/`GUIQuad`, `GameplayTool` menu arbitration | None expected; verify `EstheticSpriteCtrl` uGUI buttons (pose front/back, clothes, exit, config) and first-time tutorial dialog are reachable through the laser/quad path; keyboard shortcuts are unreachable (no keyboard injection) and not needed because UI buttons cover them |
+| Scene actions / state | Game's own `EstheticManager`/`EstheticProc`/`OilShoot` methods and `ColliderKind`/hit data; plugin precedent of synthetic input/direct state (`HSceneInput`, `HScenePatches`, `HandCtrlHooks`) | Harmony prefix on `EstheticHandCtrl.GetOnMouseCollider` (return VR hit; bypass stale `EventSystem` pointer guard); transpiler like `HandCtrlHooks` for `Input.GetMouseButton*`/`GetAxis` calls inside `DrippingProc`/`OilingCamera`/`Oiling`; keep game state machine/transitions (`PoseChange`, `EndAsync`) unchanged |
 | Settings | `KoikSettings` + `GameSettings.Create` pattern (only if settings are needed) | — |
 
-- Preferred strategy: intercept the game's input seams — the hit provider (`EstheticHandCtrl.GetOnMouseCollider`/`HitColliderInfo`) and the direct `Input` reads (mouse buttons/axes in `Oiling`/`OilingCamera`/`DrippingProc` and `EstheticCameraBase.Input*Proc`) — and feed VR hand/controller state into them, letting the original state machine run unchanged. Only escalate to triggering scene methods directly if no usable seam exists.
+- Preferred strategy: intercept the game's input seams — the hit provider (`EstheticHandCtrl.GetOnMouseCollider`/`HitColliderInfo`) and the direct `Input` reads (mouse buttons/axes in `Oiling`/`OilingCamera`/`DrippingProc`; camera `Input*Proc` handled by disabling `EstheticCamera`) — and feed VR hand/controller state into them, letting the original state machine run unchanged. Only escalate to triggering scene methods directly if no usable seam exists.
+- Use per-frame latched state in `EstheticInputHooks` (like `HandCtrlHooks.ButtonHandler`): `GameplayTool` and `EstheticProc.Update` ordering is not guaranteed, so a trigger-down event must remain observable as a "down" on the next `EstheticProc` query and be consumed once. `Oiling` only uses the magnitude of `(Mouse X, Mouse Y)`, so a synthetic hand/controller movement vector is sufficient (tune scale: `EstheticGaugeRate=0.1`, gauge max 100).
 - `SharedGame` compiles into KK too, so every new esthetic file and wire-up in `KoikGameInterp` must be fully `#if KKS`-guarded (precedent: `SharedGame\Camera\ActionCameraControl.cs` has `#if KKS` blocks).
-- Target paths verified: `SharedGame\Interpreters\Scenes\EstheticSceneInterp.cs` + `SharedGame\Interpreters\Input\EstheticSceneInput.cs` (`KK_VR.Interpreters`), `SharedGame\Interpreters\Patches\EstheticPatches.cs` (`KK_VR.Patches`), optional camera component in `SharedGame\Camera\` (`KK_VR.Camera`); all require `SharedGame.projitems` entries.
+- Target paths verified: `SharedGame\Interpreters\Scenes\EstheticSceneInterp.cs` + `SharedGame\Interpreters\Input\EstheticSceneInput.cs` (`KK_VR.Interpreters`), `SharedGame\Interpreters\Patches\EstheticPatches.cs` (`KK_VR.Patches`), camera component in `SharedGame\Camera\EstheticCameraControl.cs` (`KK_VR.Camera`); all require `SharedGame.projitems` entries.
 - No new pointer/laser/raycaster/camera/input framework, and no reimplementation of esthetic gameplay logic.
-- Keep new files distinct (`EstheticSceneInterp`, `EstheticSceneInput`, `EstheticPatches`, optional camera component) and registered in `SharedGame.projitems`; no esthetic-specific edits scattered through shared code beyond the `KoikGameInterp` wiring and the `CurrentScene` audit.
+- Keep new files distinct (`EstheticSceneInterp`, `EstheticSceneInput`, `EstheticPatches`, `EstheticCameraControl`/input-hooks) and registered in `SharedGame.projitems`; no esthetic-specific edits scattered through shared code beyond the `KoikGameInterp` wiring (`SceneType`, `GetSceneInput`, `CreateSceneInterpreter`, `HandleMainCameraCo` branch) and the `CurrentScene` audit.
 
 ## Tooling
 
@@ -54,34 +118,32 @@ Scene handling stays isolated in the existing interpreter pattern; everything el
 
 ## Steps
 
-- [ ] **1. Recon.** Decompile KKS `Assembly-CSharp` with dnSpyEx (DLL paths in `AGENTS.md`; use the real game DLL) and trace:
-  - entry order: `EstheticScene.Awake`/`Start` → `EstheticManager.Start` (`isStart`) → additive `"EstheticProc"` scene load → `EstheticProc.Start`; confirm whether `Awake` fires before/after the action scene's ADV transitions and whether it covers the result ADV.
-  - exit: `EndAsync` → `EndKind == End.end` → `EstheticScene.Start` unload → `ResultTalk()` ADV (destroys `EstheticCamera` on `Camera.main`) → `EstheticADVCameraSetting(false)` → final unload; confirm what camera is active during entry/exit ADV and after the salon.
-  - every `Input`/`OnMouse*` read (mouse position, buttons, wheel, `Mouse X/Y`, keyboard shortcuts) and which state gates each (`NoCtrlCondition`/`KeyCondition`, `IsCameraMove`, `EventSystem` pointer, `EstheticMode`/`EstheticModeOil`, `EndKind`, `PoseChange`, `TouchKind`, clothes/config windows).
-  - the `EstheticSpriteCtrl` UI buttons and shortcuts, and how `PoseChange`/`EndAsync` are invoked; how the game exposes/consumes `HitColliderInfo`/`ColliderKind` and `EstheticHandCtrl`.
-  - `DetectScene` result throughout entry/salon/exit (Action vs Talk interp engagement, `AdvScene.isActiveAndEnabled`).
-  - `CurrentScene` consumers (see audit below).
-  Record findings in this plan; keep detailed decompilation notes in a linked recon note (e.g. `doc/salon-recon.md`) if they outgrow a short section. Reproduce in-game once and note `CurrentScene` + camera log line.
-- [ ] **2. Lifecycle scaffold.** Add `SceneType.EstheticScene` (append after `HScene`; `UpdateScene` polling stops once active). `EstheticPatches` (`SharedGame\Interpreters\Patches\EstheticPatches.cs`, `KK_VR.Patches`) with Harmony on `EstheticScene.Awake` (entry → `KoikGameInterp.StartScene`) and `EstheticScene.OnDestroy` (exit → `EndScene`), plus `OnStart`/`OnDestroy` of `EstheticProc` once it appears if needed. `EstheticSceneInterp : SceneInterpreter` (`SharedGame\Interpreters\Scenes\EstheticSceneInterp.cs`, `KK_VR.Interpreters`) with lazy, null-guarded refs resolved after the async load (`EstheticManager`, `EstheticProc`, cameras, `EstheticSpriteCtrl`), state logging, cleanup; handle stale `ActionScene`/`TalkScene` interpreter when `DetectScene` returns Action/Talk during ADV. `EstheticSceneInput : SceneInput` (`SharedGame\Interpreters\Input\EstheticSceneInput.cs`, `KK_VR.Interpreters`); register all in `SharedGame\SharedGame.projitems` and wire both in `KoikGameInterp` (`GetSceneInput`, `CreateSceneInterpreter`). For each salon interaction, record in recon which existing plugin abstraction it maps to before writing new code. Checkpoint: enter/exit logged, no exceptions, other scenes unaffected.
-- [ ] **3. Camera handoff.** Adopt the esthetic camera into VR using `CameraMover` + a `CameraControlControl`-style component (in `SharedGame\Camera\`, `KK_VR.Camera`) that neutralises the mouse camera and stops `EstheticCamera.LateUpdate` (`CameraUpdate`) from overwriting the VR transform, mirrors VR head onto the camera, re-points `Sound.Listener` (`EstheticProc.Start` sets it to `thisCmaera.transform`), and respects `NoCtrlCondition`/`KeyCondition`/`ZoomCondition`. Handle the result-ADV handoff: `ResultTalk` destroys `EstheticCamera` on `Camera.main`, so the VR camera must survive/restore across result ADV and back to `ActionScene` (not just ActionScene restore on exit). Checkpoint: no "Unknown kind of main camera" warning, stable view, result ADV and ActionScene camera restored on exit.
-- [ ] **4. Input bridge.** Feed VR hand/controller state into the scene's actual input seams: the hit provider (`EstheticHandCtrl.GetOnMouseCollider`/`HitColliderInfo`, respecting the `EventSystem.current.IsPointerOverGameObject()` guard and `esthetic/*` tag/ColliderKind mapping) and the direct `Input` reads (mouse buttons in `DrippingProc`/`OilingCamera`/`Oiling`, mouse axes in `Oiling`, and `EstheticCameraBase.InputMouseProc/InputMouseWheelZoomProc/InputKeyProc/InputTouchProc`). Prefer patching the seams over reimplementing or dispatching events. If body contact needs physical proximity, follow the existing `Handler`/`ControllerTracker` pattern rather than a new collision system. Checkpoint: touch registers, then full oil flow (pour → rub → gauge/points) works from VR controllers.
-- [ ] **5. Remaining gameplay.** Pose change, clothes/config windows, UI points/icons, finish + result ADV using existing UI/laser and game methods (`EstheticSpriteCtrl` buttons / `poseChangeAction` / `endAction` / `EndAsync`); verify `NoCtrlCondition`/`KeyCondition` don't block VR control where it's needed and the pointer guard doesn't block touch. Decide salon semantics for the shared `CurrentScene` checks (audit below).
-- [ ] **6. Polish & verification.** Settings entries if needed (`KoikSettings` + `GameSettings.Create`), README note; manual matrix: enter fresh, every oil stage, interrupt mid-oil, pose change, finish/exit, re-enter, exit mid-session; KK build still compiles; Action/Talk/H regression check.
+- [x] **1. Recon (offline).** Decompiled KKS `Assembly-CSharp` (dnSpyEx, real game DLL), inspected `level12`/`level13` (UnityPy), camera list assets and plugin camera/input/UI code; findings recorded in [`doc/salon-recon.md`](doc/salon-recon.md) and summarized above. Resolved: entry/exit/result-ADV camera flow, all `Input`/`OnMouse*` reads and state gates, `EstheticSpriteCtrl` button map and shortcut limits, `GetOnMouseCollider`/`ColliderKind` tag mapping, `DetectScene` interaction and `CurrentScene` audit, UI canvas/VRGUI path.
+- [ ] **1b. In-game baseline reproduction.** Needs a headset session (deployed DLLs are old): enter the salon and capture `BepInEx\LogOutput.log` evidence — `Unknown kind of main camera was added: Camera`, VRGIN camera/canvas capture lines (`Detected new camera Camera`, `Add Canvas`, `Add EffectCanvas`), current `CurrentScene` behavior, and whether the esthetic UI/buttons appear on the GUI quad. Record in `doc/salon-recon.md`.
+- [ ] **2. Lifecycle scaffold.** Add `SceneType.EstheticScene` (append after `HScene`; `UpdateScene` polling stops once active). Add Harmony entry/exit hooks in `SharedGame\Interpreters\Patches\EstheticPatches.cs` (`KK_VR.Patches`) on private `EstheticScene.Awake` (entry → `KoikGameInterp.StartScene(SceneType.EstheticScene, __instance)`) and `EstheticScene.OnDestroy` (exit → `EndScene(SceneType.EstheticScene)`); add `OnStart`/`OnDestroy` hooks of `EstheticProc` only if lazy polling is insufficient. `EstheticSceneInterp : SceneInterpreter` (`SharedGame\Interpreters\Scenes\EstheticSceneInterp.cs`, `KK_VR.Interpreters`) with lazy, null-guarded refs resolved after the later `"EstheticProc"` scene load (`EstheticManager.Instance`, `EstheticProc` root, camera, `EstheticSpriteCtrl`), state logging, cleanup, and tolerance for manager/camera disappearing before result ADV; replaces stale Action/Talk interp (`DetectScene`). `EstheticSceneInput : SceneInput` (`SharedGame\Interpreters\Input\EstheticSceneInput.cs`, `KK_VR.Interpreters`) with latched trigger state; register all files in `SharedGame\SharedGame.projitems` and wire both in `KoikGameInterp` (`SceneType`, `GetSceneInput`, `CreateSceneInterpreter`). All new code/files `#if KKS`. Checkpoint: enter/exit logged, no exceptions, other scenes unaffected.
+- [ ] **3. Camera handoff.** Add `EstheticCameraControl : ProtectedBehaviour` (`SharedGame\Camera\EstheticCameraControl.cs`, `KK_VR.Camera`), attached in a new `#if KKS` branch of `HandleMainCameraCo` when `camera.GetComponent<EstheticCamera>() != null` (object name is `"Camera"`). It disables `EstheticCamera` (stop mouse camera, `CameraUpdate` transform write, cursor lock; `isControlNow` remains false so `DrippingProc` works), mirrors `VR.Camera.Head` onto the camera transform (null-safe if `EstheticCamera` is destroyed during result-ADV unload), and keeps `Sound.Listener` pointing at that transform. Initial rig placement via `CameraMover.Instance.MoveTo` using the pose applied by `EstheticCamera.CameraDataLoad` (Harmony postfix during `EstheticProc.Init` or equivalent post-`Init` detection), not the scene-load prefab pose. Result ADV reuses existing `FrontCamera`/`ActionCameraControl` handling (no custom result camera). Checkpoint: log no longer says `Unknown kind of main camera ...: Camera`; stable view; initial placement near the salon; result ADV and ActionScene camera restored on exit.
+- [ ] **4. Input bridge.** Add static per-frame `EstheticInputHooks` (state from `EstheticSceneInput`, latched trigger down/hold, synthetic `Mouse X/Mouse Y` from hand/controller movement); Harmony prefix on `EstheticHandCtrl.GetOnMouseCollider` returns a `HitColliderInfo` computed from VR hand/controller ray against `esthetic/*` tagged colliders (same `ColliderKind` mapping; valid `hit.point` for pour/oil effects/`ObiOnCollision`; bypass the `EventSystem.current.IsPointerOverGameObject()` guard); transpiler (pattern from `HandCtrlHooks`) replaces `Input.GetMouseButton*`/`GetAxis("Mouse X"/"Mouse Y")` calls in `EstheticProc.DrippingProc`, `OilingCamera`, `Oiling` with `EstheticInputHooks`. Keep trigger consumed in `EstheticSceneInput.OnTrigger` so it does not fall through to `GripMove`; UI laser clicks must not pour (they are routed by `GameplayTool` and must not use OS-mouse reads in gameplay). Checkpoint: touch registers, then full oil flow (pour → rub → gauge/points) works from VR controllers.
+- [ ] **5. Remaining gameplay.** Pose change (front/back buttons, `poseChangeAction`), clothes window, config button, UI points/icons, finish/exit via uGUI `btnExit`/`endAction`/`EndAsync`, first-time tutorial dialog; verify all are reachable with existing laser/quad UI and that `EstheticSpriteCtrl.uiCamera`-based point/heart effects are acceptable. Check `CrossFader` transition on pose change. Apply `CurrentScene` audit conclusions (no changes currently required for `SafeToSkipUpdate`/`GraspHelper`/`LoadGameVoice`; IK settings stay untouched).
+- [ ] **6. Polish & verification.** Settings entries if needed (`KoikSettings` + `GameSettings.Create`), README note; manual matrix: enter fresh (with talkEvent 61/62 entry ADV), every oil stage, interrupt mid-oil, pose change, clothes/config, finish + result ADV, re-enter, exit mid-session, UI laser clicks; KK build still compiles; Action/Talk/H regression check.
 
 ## `CurrentScene` audit notes
 
-- `GameFixes.SafeToSkipUpdate` tests `CurrentScene > ActionScene`; an appended `EstheticScene` makes it true, so inactive-character updates are skipped when `OptimizeHInsideRoaming` is enabled — decide whether the salon needs those updates.
-- `KoikSettings.UpdateIKEnable` switch has no `default`; `EstheticScene` leaves the existing `GraspHelper` state alone. Decide whether salon wants grasp/IK enabled, disabled or untouched.
-- `GraspHelper` and `BendGoal` treat any non-`HScene` like non-H; verify the salon doesn't want or accidentally get grasp/IK behavior.
-- `LoadGameVoice`, `CrossFader`: check their `CurrentScene` conditions for H/Talk assumptions and whether the salon should take a different branch.
+- `GameFixes.SafeToSkipUpdate` tests `CurrentScene > ActionScene`; an appended `EstheticScene` makes it true, but it only skips `UpdateForce`/`LateUpdateForce` on `ChaControl`s with `!objTop.activeSelf` (the hidden roaming Player/NPCs; the active salon female is under the esthetic root). No change needed.
+- `KoikSettings.UpdateIKEnable` has no `default`; changing IK settings during salon does nothing. No `GraspHelper` is initialized in the salon path; decide later whether grasp/IK is wanted (not required for core feature).
+- `GraspHelper`/`BendGoal` only matter if a `GraspHelper` exists; none in salon. No change needed.
+- `LoadGameVoice` only special-cases HScene; esthetic voices use `EstheticVoiceCtrl`. No change needed.
+- `CrossFader.Motion.Play` patch applies 0.3-0.6s crossfade in non-Talk scenes including esthetic pose change; verify pose change in headset, no `CurrentScene` branch needed unless it breaks.
+- `TalkScenePatches` only handles `TalkScene.Awake`; not affected.
 
-## Open recon questions
+## Remaining open questions (need headset/runtime)
 
-- Exact entry/exit lifecycle and ordering relative to `ActionScene`/ADV transitions; whether `EstheticScene.Awake` fires before `EstheticProc` exists and whether `OnDestroy` fires only after result ADV.
-- Which seam(s) to bridge for mouse buttons/axes and camera input (Harmony on `Input`-reading methods vs synthetic `Input` injection); whether the game's own `Input` polling can be overridden cleanly without a parallel framework.
-- Camera handoff timing during entry/result ADV and what camera/transform is correct after `EstheticADVCameraSetting(false)`.
-- Whether `EstheticSpriteCtrl` uGUI (pose/clothes/exit/config) and `SetShortcutKey` shortcuts are usable with the existing laser/`VR.Input.Mouse` path, and how `EventSystem.current.IsPointerOverGameObject()` interacts with VR pointing.
-- Whether physical VR-hand contact should drive hits via the existing `Handler`/`ControllerTracker` pattern or whether the input bridge should compute hits directly.
+- In-game baseline log lines (`Unknown kind of main camera was added: Camera`, VRGIN `Add Canvas`/`Add EffectCanvas`, `Detected new camera Camera`) and confirm `EstheticScene.Awake` hook timing with `Scene.NowSceneNames` / manager resolution.
+- Initial VR rig placement/height relative to the salon female using `ke_f_00`/`ke_f_01` pose from `CameraDataLoad`; whether `CameraMover.MoveTo` yaw/height is comfortable near the bed/map `est_start`.
+- Exact gesture mapping to settle in headset: trigger press/hold + hand aim ray vs physical hand proximity; whether one or both hands; synthetic `Mouse X/Y` movement scale for reasonable gauge-speed; whether trigger click/hold over body conflicts with laser/UI isolation.
+- Whether `HandHolder` hand physics colliders/rigidbody interact badly with convex `objHitBody` MeshColliders (jitter/push); choose minimal handler or disable item/collision side effects if so.
+- Whether `EstheticSpriteCtrl` uGUI buttons (pose/clothes/exit/config) and the first-time tutorial dialog are clickable through the existing `GUIQuad`/laser/`VR.Input.Mouse` path; whether the `Canvas`/`EffectCanvas` layout is usable on the quad; whether point/heart UI effects positioned via `EstheticSpriteCtrl.uiCamera` are misaligned after VRGUI reassigns canvas worldCamera to `_VRGUICamera`.
+- Re-entry/mid-oil exit behavior: UI `btnExit` disables buttons and cancels the token; confirm `EndAsync`/`ResetScene`/unload/result ADV/re-entry all work, and `EstheticManager.isStart`/bundle unload reset cleanly across repeated entries.
+- Entry ADV (talkEvent 61/62) and result ADV regression in VR with existing Talk/ADV/ActionCameraControl hooks; first-time `Tutorial.Open` flow.
 
 ## Out of scope
 
