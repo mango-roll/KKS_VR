@@ -32,14 +32,17 @@
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Extras\SceneExtras.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Scenes\HSceneInterp.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Input\ActionSceneInput.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Input\EstheticSceneInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Input\HSceneInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Input\TalkSceneInput.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Extras\InterpreterHooks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\KoikGameInterp.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Patches\ActionScenePatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Patches\EstheticPatches.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Patches\GraspPatches.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Patches\HScenePatches.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Patches\TalkScenePatches.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Scenes\EstheticSceneInterp.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Interpreters\Scenes\TalkSceneInterp.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Settings\GameSettings.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Settings\[obsolete]GameSettingsManager.cs" />

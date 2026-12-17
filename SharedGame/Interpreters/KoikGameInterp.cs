@@ -23,7 +23,10 @@ namespace KK_VR.Interpreters
             OtherScene,
             ActionScene,
             TalkScene,
-            HScene
+            HScene,
+#if KKS
+            EstheticScene,
+#endif
             //NightMenuScene,
             //CustomScene
         }
@@ -236,6 +239,9 @@ namespace KK_VR.Interpreters
                 SceneType.ActionScene => new ActionSceneInput(),
                 SceneType.HScene => new HSceneInput((HSceneInterp)SceneInterpreter),
                 SceneType.TalkScene => new TalkSceneInput((TalkSceneInterp)SceneInterpreter),
+#if KKS
+                SceneType.EstheticScene => new EstheticSceneInput(),
+#endif
                 _ => new SceneInput(),
             };
         }
@@ -316,6 +322,9 @@ namespace KK_VR.Interpreters
                 //    return new NightMenuSceneInterpreter();
                 SceneType.HScene => new HSceneInterp(behaviour),
                 SceneType.TalkScene => new TalkSceneInterp(behaviour),
+#if KKS
+                SceneType.EstheticScene => new EstheticSceneInterp(behaviour),
+#endif
                 _ => new OtherSceneInterpreter(),
             };
         }
