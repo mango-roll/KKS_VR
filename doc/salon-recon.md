@@ -571,6 +571,18 @@ then `forceUpdate=false`), enable layer 10/25 collision, hand Rigidbody
 `ContinuousDynamic`, `RubbingScale=100`, `ContactMargin=0.02` with inside-sample
 skip, and 3/2/1 haptic pulses on active hand from `JudgeBodyBingo` postfix.
 
+Second headset run (`salon-step4b.log`, `8f40980`): still fully playable
+(hover/pour/rub/repeat/UI/exit, pose toggle front/back worked); gauge ~2.1-4.4s
+at `RubbingScale=100`; hit body freeze logged (`helpers=23, active updated=6,
+enabled active=6, convex=6, triggers=0, layer=25`) but hands still passed
+through (contact samples inside colliders) and 1ms haptic pulses felt
+weak/indistinct; slower fill needed mid-rub feedback. `6a19fe8` switches salon
+hand movement to velocity (`HandHolder.VelocityMove`, zero-friction material,
+12 m/s cap) while keeping frozen hit colliders, strengthens completion haptics
+to 3000 us pulses spaced 280 ms (2/1/0 for +3/+2/+1) and adds light rub ticks
+(1000 us every ~120 ms while gauge increases). That build is deployed and
+pending its headset check.
+
 ## Reproduce this recon offline
 
 - Type dumps: `dnSpy.Console.exe --no-color -t <Namespace.Type> "<KKS>\KoikatsuSunshine_Data\Managed\Assembly-CSharp.dll"`.
