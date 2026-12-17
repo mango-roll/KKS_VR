@@ -354,6 +354,13 @@ namespace KK_VR.Interpreters
                 VRLog.Info("Adding ActionCameraControl");
                 camera.gameObject.AddComponent<Camera.ActionCameraControl>();
             }
+#if KKS
+            else if (camera.GetComponent<Esthetic.EstheticCamera>() != null)
+            {
+                VRLog.Info("Adding EstheticCameraControl");
+                camera.gameObject.AddComponent<Camera.EstheticCameraControl>();
+            }
+#endif
             else if (camera.GetComponent<CameraControl_Ver2>() != null)
             {
                 VRLog.Info("New main camera detected: moving to {0} {1}", camera.transform.position, camera.transform.eulerAngles);

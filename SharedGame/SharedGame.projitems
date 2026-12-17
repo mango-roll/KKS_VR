@@ -13,6 +13,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)Camera\BackgroundDisplayer.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Camera\CameraMoveHooks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Camera\CameraMover.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Camera\EstheticCameraControl.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Caress\CaressUtil.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Caress\HandCtrlHooks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Controls\LocationPicker.cs" />
