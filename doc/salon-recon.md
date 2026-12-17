@@ -554,6 +554,23 @@ Still to verify in later steps:
 - Pose/clothes/config buttons: confirmed working in step 2 (config/clothes); out
   of scope/assumed working (same laser/quad path).
 
+### Step 3-4 checkpoint (research build, 2026-12-16 23:18)
+
+Build: `1c05493` (camera control + yaw + physical hand touch). Log `salon-step4.log`.
+Headset: fully playable. Camera control/placement worked (`Adding
+EstheticCameraControl`, `disabled EstheticCamera`, `CameraDataLoad pose =
+(-0.8, 1.5, -0.4) / (32.0, 22.5, 0.0)`, `VR rig placed`); touchpad yaw worked;
+hover, pour, rub, repeat, UI isolation, exit/result ADV all worked. Issues:
+hands passed through body (hit-body MeshCollider toggled enabled every
+`SkinnedCollisionHelper.LateUpdate`; hand collision with layer 25 also initially
+ignored); rubbing completed in ~1s (`RubbingScale=400`, gauge buckets at
+~0.3-0.7s/25); front mune hard to hit (contact pick failed when capsule sample
+was inside collider); +1/+2/+3 not readable without UI. Next build: freeze hit
+body colliders after pose settles (`EstheticProc.enabled`, `UpdateCollisionMesh`
+then `forceUpdate=false`), enable layer 10/25 collision, hand Rigidbody
+`ContinuousDynamic`, `RubbingScale=100`, `ContactMargin=0.02` with inside-sample
+skip, and 3/2/1 haptic pulses on active hand from `JudgeBodyBingo` postfix.
+
 ## Reproduce this recon offline
 
 - Type dumps: `dnSpy.Console.exe --no-color -t <Namespace.Type> "<KKS>\KoikatsuSunshine_Data\Managed\Assembly-CSharp.dll"`.

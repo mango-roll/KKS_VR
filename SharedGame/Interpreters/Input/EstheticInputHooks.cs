@@ -5,6 +5,7 @@ using KK_VR.Holders;
 using UnityEngine;
 using Valve.VR;
 using VRGIN.Core;
+using VRGIN.Helpers;
 
 namespace KK_VR.Interpreters
 {
@@ -24,9 +25,10 @@ namespace KK_VR.Interpreters
     internal static class EstheticInputHooks
     {
         // Gauge needs 100 points at 0.1 per movement-magnitude unit => 1000 units.
-        // 400 units per metre of hand travel ~= 10s of +-8cm rubbing; tune in headset.
-        private const float RubbingScale = 400f;
-        private const float ContactMargin = 0.012f;
+        // 100 units per metre of hand travel ~= 4s of normal rubbing (tuned from
+        // the first step 4 headset run where 400 filled in ~1s).
+        private const float RubbingScale = 100f;
+        private const float ContactMargin = 0.02f;
         private const int DownEdgeGraceFrames = 1;
 
         private static readonly bool[] _pressed = new bool[2];
@@ -40,8 +42,10 @@ namespace KK_VR.Interpreters
         private static int _downFrame;
         private static float _mouseX;
         private static float _mouseY;
+        private static int _lastActiveHand = -1;
         private static bool _warnedHitBuild;
         private static bool _warnedOverflow;
+        private static bool _warnedPointRumble;
 
         internal static void Reset()
         {
@@ -57,8 +61,10 @@ namespace KK_VR.Interpreters
             _downFrame = 0;
             _mouseX = 0f;
             _mouseY = 0f;
+            _lastActiveHand = -1;
             _warnedHitBuild = false;
             _warnedOverflow = false;
+            _warnedPointRumble = false;
         }
 
         internal static void OnTrigger(int index, bool press)
@@ -67,9 +73,49 @@ namespace KK_VR.Interpreters
             _pressed[index] = press;
             if (press)
             {
+                _lastActiveHand = index;
                 _downPending = true;
                 _downFrame = Time.frameCount;
             }
+        }
+
+        /// <summary>
+        /// Called when the game resolves the rub quality (0 = bingo/+3, 1 = almost/+2, 2 = none/+1).
+        /// Gives the active hand 3/2/1 haptic pulses so the result is readable without the UI.
+        /// </summary>
+        internal static void OnPointResult(int bingo)
+        {
+            var points = bingo <= 0 ? 3 : bingo == 1 ? 2 : 1;
+            var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
+            if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand))
+            {
+                VRLog.Warn("EstheticInputHooks: point result bingo = {0} (+{1}) but no hand for rumble", bingo, points);
+                return;
+            }
+            var controller = hand.Controller;
+            if (controller == null)
+            {
+                if (!_warnedPointRumble)
+                {
+                    _warnedPointRumble = true;
+                    VRLog.Warn("EstheticInputHooks: no controller on hand {0} for point rumble", handIndex);
+                }
+                return;
+            }
+            controller.StartRumble(new HapticPattern(points));
+            VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} ({2} haptic pulses on hand {3})",
+                bingo, points, points, handIndex);
+        }
+
+        private class HapticPattern : IRumbleSession
+        {
+            private int _remaining;
+            public HapticPattern(int pulses) { _remaining = pulses; }
+            public bool IsOver => _remaining <= 0;
+            public ushort MicroDuration => 1000;
+            public float MilliInterval => 160f;
+            public void Consume() { _remaining--; }
+            public int CompareTo(IRumbleSession other) => MicroDuration.CompareTo(other != null ? other.MicroDuration : (ushort)0);
         }
 
         /// <summary>
@@ -242,11 +288,19 @@ namespace KK_VR.Interpreters
                     CheckSample(p0);
                     CheckSample(p1);
                 }
+                var controller = hand.Controller;
+                if (controller != null)
+                {
+                    CheckSample(controller.transform.position);
+                }
 
                 void CheckSample(Vector3 sample)
                 {
                     var point = collider.ClosestPoint(sample);
                     var d = Vector3.Distance(point, sample);
+                    // Inside/on-surface samples return the sample itself and can't be raycast from;
+                    // ignore them in favour of a sample outside the collider.
+                    if (d <= 0.001f) return;
                     if (d < bestLocalDistance)
                     {
                         bestLocalDistance = d;

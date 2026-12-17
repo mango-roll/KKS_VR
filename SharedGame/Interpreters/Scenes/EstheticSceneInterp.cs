@@ -46,6 +46,12 @@ namespace KK_VR.Interpreters
         private bool _resultAdvActive;
         private GameObject _cameraHitBody;
         private bool _restoreLayerIgnore;
+        private readonly CollisionDetectionMode[] _oldHandCollisionModes = new CollisionDetectionMode[2];
+        private bool _setHandContinuous;
+        private bool _hitBodyFrozen;
+        private bool _warnedHitBody;
+        private float _hitBodyUnfreezeAt = -1f;
+        private EstheticManager.Pose _frozenPose;
 
         private bool _stateLogged;
         private EstheticManager.ModeOil _lastModeOil;
@@ -83,7 +89,36 @@ namespace KK_VR.Interpreters
                 Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, false);
                 _restoreLayerIgnore = true;
             }
-            VRLog.Info("EstheticScene: hands dynamic, hand/hitbody layer collision ignored = {0}", layerIgnored);
+            VRLog.Info("EstheticScene: hands dynamic, hand/hitbody layer collision ignored was {0}, now {1}",
+                layerIgnored, Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer));
+
+            var hands = HandHolder.GetHands;
+            for (int i = 0; i < hands.Count && i < 2; i++)
+            {
+                var hand = hands[i];
+                if (hand == null) continue;
+                var rb = hand.GetComponent<Rigidbody>();
+                if (rb != null)
+                {
+                    _oldHandCollisionModes[i] = rb.collisionDetectionMode;
+                    rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                    _setHandContinuous = true;
+                    var colliders = hand.GetComponentsInChildren<Collider>(true);
+                    int enabled = 0, triggers = 0;
+                    foreach (var c in colliders)
+                    {
+                        if (c.enabled) enabled++;
+                        if (c.isTrigger) triggers++;
+                    }
+                    VRLog.Info("EstheticScene: hand {0} rb.isKinematic = {1}, detection = {2} (was {3}), layer = {4}, colliders = {5} (enabled = {6}, triggers = {7})",
+                        i, rb.isKinematic, rb.collisionDetectionMode, _oldHandCollisionModes[i], hand.gameObject.layer,
+                        colliders.Length, enabled, triggers);
+                }
+                else
+                {
+                    VRLog.Warn("EstheticScene: hand {0} has no Rigidbody", i);
+                }
+            }
 
             base.OnStart();
         }
@@ -98,12 +133,29 @@ namespace KK_VR.Interpreters
                 Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, true);
                 _restoreLayerIgnore = false;
             }
+            if (_setHandContinuous)
+            {
+                var hands = HandHolder.GetHands;
+                for (int i = 0; i < hands.Count && i < 2; i++)
+                {
+                    var hand = hands[i];
+                    if (hand == null) continue;
+                    var rb = hand.GetComponent<Rigidbody>();
+                    if (rb != null)
+                    {
+                        rb.collisionDetectionMode = _oldHandCollisionModes[i];
+                    }
+                }
+                _setHandContinuous = false;
+            }
             EstheticInputHooks.Reset();
             _manager = null;
             _proc = null;
             _camera = null;
             _spriteCtrl = null;
             _cameraHitBody = null;
+            _hitBodyFrozen = false;
+            _hitBodyUnfreezeAt = -1f;
         }
 
         internal override void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
@@ -216,7 +268,8 @@ namespace KK_VR.Interpreters
                     IgnoreHandCollisions(camHitBody);
                 }
             }
-            else if (_cameraHitBody == null && Time.unscaledTime - _managerReadyAt > ExpectedWait)
+            else if (_cameraHitBody == null && _manager.EndKind == EstheticManager.End.none
+                && Time.unscaledTime - _managerReadyAt > ExpectedWait)
             {
                 WarnOnce(ref _warnedCameraHitBody,
                     "EstheticScene: EstheticManager.ObjCameraHitBody still null ({0:F1}s after manager ready, isStart = {1})",
@@ -224,6 +277,77 @@ namespace KK_VR.Interpreters
             }
 
             LogGameplayState();
+            UpdateHitBodyColliders();
+        }
+
+        private void UpdateHitBodyColliders()
+        {
+            if (_proc == null || !_proc.enabled) return;
+            if (!_hitBodyFrozen)
+            {
+                if (_hitBodyUnfreezeAt >= 0f && Time.unscaledTime < _hitBodyUnfreezeAt) return;
+                // The pose animation has settled by the time EstheticProc enables itself (after fade/tutorial).
+                FreezeHitBodyColliders();
+                _hitBodyFrozen = true;
+                _hitBodyUnfreezeAt = -1f;
+                _frozenPose = _manager.NowPose;
+            }
+            else if (_manager.NowPose != _frozenPose)
+            {
+                _frozenPose = _manager.NowPose;
+                _hitBodyFrozen = false;
+                _hitBodyUnfreezeAt = Time.unscaledTime + 0.8f;
+                SetHitBodyForceUpdate(true);
+                VRLog.Info("EstheticScene: pose changed to {0}, refreshing hit body colliders before freezing", _frozenPose);
+            }
+        }
+
+        private void SetHitBodyForceUpdate(bool state)
+        {
+            var female = _manager.Female;
+            if (female == null || female.objHitBody == null) return;
+            var helpers = female.objHitBody.GetComponentsInChildren<SkinnedCollisionHelper>(true);
+            foreach (var helper in helpers)
+            {
+                if (helper != null) helper.forceUpdate = state;
+            }
+        }
+
+        private void FreezeHitBodyColliders()
+        {
+            var female = _manager.Female;
+            if (female == null || female.objHitBody == null)
+            {
+                WarnOnce(ref _warnedHitBody, "EstheticScene: Female/objHitBody unavailable, cannot freeze hit colliders (female = {0})", female != null);
+                return;
+            }
+            var helpers = female.objHitBody.GetComponentsInChildren<SkinnedCollisionHelper>(true);
+            var activeHelpers = 0;
+            foreach (var helper in helpers)
+            {
+                if (helper == null) continue;
+                if (helper.gameObject.activeInHierarchy)
+                {
+                    helper.UpdateCollisionMesh(true);
+                    activeHelpers++;
+                }
+                helper.forceUpdate = false;
+            }
+            var colliders = female.objHitBody.GetComponentsInChildren<MeshCollider>(true);
+            int enabled = 0, triggers = 0, convex = 0;
+            var layer = colliders.Length > 0 ? colliders[0].gameObject.layer : -1;
+            var layerMixed = false;
+            foreach (var c in colliders)
+            {
+                if (c == null) continue;
+                if (c.gameObject.layer != layer) layerMixed = true;
+                if (!c.gameObject.activeInHierarchy || !c.enabled) continue;
+                enabled++;
+                if (c.isTrigger) triggers++;
+                if (c.convex) convex++;
+            }
+            VRLog.Info("EstheticScene: froze hit body colliders (helpers = {0}, active updated = {1}, colliders = {2}, enabled active = {3}, convex = {4}, triggers = {5}, layer = {6}{7})",
+                helpers.Length, activeHelpers, colliders.Length, enabled, convex, triggers, layer, layerMixed ? " mixed" : "");
         }
 
         private void IgnoreHandCollisions(GameObject camHitBody)
@@ -321,6 +445,9 @@ namespace KK_VR.Interpreters
             _camera = null;
             _spriteCtrl = null;
             _cameraHitBody = null;
+            _hitBodyFrozen = false;
+            _hitBodyUnfreezeAt = -1f;
+            _warnedHitBody = false;
 
             var procSceneLoaded = Manager.Scene.GetScene("EstheticProc").isLoaded;
             var current = KoikGameInterp.CurrentScene;

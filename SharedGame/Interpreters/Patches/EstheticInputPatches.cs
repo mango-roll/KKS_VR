@@ -28,6 +28,17 @@ namespace KK_VR.Patches
             __result = EstheticInputHooks.GetHitColliderInfo();
             return false;
         }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Manager.EstheticManager), nameof(Manager.EstheticManager.JudgeBodyBingo))]
+        private static void JudgeBodyBingoPostfix(int __result)
+        {
+            if (KoikGameInterp.CurrentScene != KoikGameInterp.SceneType.EstheticScene)
+            {
+                return;
+            }
+            EstheticInputHooks.OnPointResult(__result);
+        }
     }
 
     [HarmonyPatch]
