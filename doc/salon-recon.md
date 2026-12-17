@@ -373,7 +373,7 @@ GUI quad (`menuInteractable`), otherwise to `SceneInput`.
 | Gameplay buttons | `Input.GetMouseButtonDown(0/1/2)`, `Input.GetMouseButton(0)` in `EstheticProc.DrippingProc`/`OilingCamera`/`Oiling` | Transpiler like `HandCtrlHooks` (`SharedGame/Caress/HandCtrlHooks.cs`): replace `Input.GetMouseButton*` calls in those private methods with static `EstheticInputHooks` methods fed by `EstheticSceneInput` trigger state (latched down because `GameplayTool` and `EstheticProc` Update order is not guaranteed); do not use `VR.Input.Mouse` for gameplay (it would also click UI / be visible to `EventSystem`) |
 | Rub movement | `Input.GetAxis("Mouse X"/"Mouse Y")` in `EstheticProc.Oiling` | Same transpiler: synthetic per-frame vector from VR hand/controller movement (magnitude drives gauge; `EstheticGaugeRate=0.1`, gauge max 100; only nonzero/magnitude used, direction unused); cache per frame so both axes match; tune scale in headset |
 | Camera | `HandleMainCameraCo` branch; `CameraMover.Instance.MoveTo`; `CameraControlControl`/`ActionCameraControl` patterns | `EstheticCameraControl : ProtectedBehaviour` in `SharedGame/Camera/` (`KK_VR.Camera`): on attach disable `EstheticCamera` (keep it disabled), mirror `VR.Camera.Head` onto camera transform, null-safe after component destruction; initial rig placement from `EstheticCamera.CameraDataLoad` postfix / post-`EstheticProc.Init` pose via `CameraMover.MoveTo`; `Sound.Listener` follows camera transform |
-| UI / ADV | `VRGUI` canvas capture + `KoikMenuTool`/`KoikMenuHandler`/`VR.Input.Mouse` for uGUI; existing `TalkSceneInterp`/ADV hooks for entry and result ADV; existing `ActionCameraControl` for result `FrontCamera` | None expected beyond verifying buttons/shortcuts and `EstheticSpriteCtrl.uiCamera`-based point effects; no keyboard injection exists in plugin for F1/F2/F5/etc. (UI buttons cover pose/clothes/exit/config; check whether config/shortcut panels are reachable) |
+| UI / ADV | `VRGUI` canvas capture + `KoikMenuTool`/`KoikMenuHandler`/`VR.Input.Mouse` for uGUI; existing `TalkSceneInterp`/ADV hooks for entry and result ADV; existing `ActionCameraControl` for result `FrontCamera` | None expected beyond verifying the first-time tutorial and `EstheticSpriteCtrl.uiCamera`-based point effects; pose/clothes/config buttons are on the same confirmed-working `GUIQuad`/laser path and are assumed to work/out of scope for now. Keyboard shortcuts are unreachable (no keyboard injection) and not needed because UI buttons cover them |
 | Hands / colliders | `HandHolder` (hand visual/collider item 0, rigidbody, `ItemHandler` base/`TalkSceneHandler` pattern), `ControllerTracker`/`Handler` if physical contact needed | Decide in headset: either compute hit from hand/controller ray (recommended first slice) or use existing hand collider contact via `Handler`; avoid adding a new collision framework; note `EstheticProc.Init` makes `objHitBody` MeshColliders convex and `HandHolder` adds capsule/physics colliders, so check for unwanted physics pushing/jitter and handler cleanup on exit |
 | Scene actions/end | `EstheticSpriteCtrl` uGUI buttons / `endAction` / `poseChangeAction` / `openConfigAction`; game's own `EstheticProc`/`EstheticManager` logic | Only bridge controller input into the game's own state machine; no reimplementation of oiling/pose/exit gameplay |
 
@@ -475,9 +475,11 @@ Still to verify in later implementation passes:
 
 1. `EstheticScene.Awake` hook timing with `Scene.NowSceneNames` and lazy manager
    resolution; no exceptions when the `EstheticProc` scene loads/unloads.
-2. Pose/clothes/config buttons and the first-time `Tutorial.Category.Esthetic`
-   dialog through the laser/quad path (only exit was exercised in baseline), plus
-   `EstheticSpriteCtrl.uiCamera`-based point/heart UI effect alignment.
+2. First-time `Tutorial.Category.Esthetic` dialog through the laser/quad path
+   (only exit was exercised in baseline), plus `EstheticSpriteCtrl.uiCamera`-based
+   point/heart UI effect alignment. Pose/clothes/config buttons use the same
+   `GUIQuad`/laser uGUI path as the confirmed exit button and are assumed to work
+   (out of scope for now).
 3. New interpreter `CurrentScene` logging and camera-control checkpoint logs on a
    build containing the implementation.
 
