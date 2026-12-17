@@ -49,7 +49,7 @@ Run from repo root:
 - **Input**: `Shared\Controls\GameplayTool.cs` routes controller events to `KoikGameInterp.SceneInput`; `SceneInput` virtuals: `OnTrigger/OnGrip/OnTouchpad/OnMenu/OnDirectionDown/OnGripMove/PickButtonAction/PickDirectionAction`; returning `false` means "not consumed" → GripMove/menu/laser fallback. `AddInputState(InputState.Move|Grasp|Caress|Busy)` marks input as busy.
 - **Interpreter pattern**: `HSceneInterp` grabs private fields from `HSceneProc` with `Traverse.Create(proc).Field("...").GetValue<T>()`. `HandCtrlHooks` injects synthetic button input into `HandCtrl`; `HScenePatches` does direct state edits and Harmony transpilers.
 - **Camera**: `KoikGameInterp.HandleMainCameraCo` reacts to cameras tagged `MainCamera`: `ActionCamera`/`FrontCamera` → adds `ActionCameraControl`; has `CameraControl_Ver2` → `CameraMover.Instance.MoveTo(...)` + `CameraControlControl`; otherwise logs `Unknown kind of main camera was added: <name>`. See `SharedGame\Camera\*` and `Shared\Camera\*`.
-- **Hands/grasp**: `Shared\Holders\HandHolder.cs` / `Holder.cs` (hand visuals + colliders, item index 2 is a "massager"), `Shared\Grasp\*` (`GraspHelper`, `GraspController`, `IKCaress`), `Shared\GameplayTool.cs`? (actually `Shared\Controls\GameplayTool.cs`).
+- **Hands/grasp**: `Shared\Holders\HandHolder.cs` / `Holder.cs` (hand visuals + colliders, item index 2 is a "massager"), `Shared\Grasp\*` (`GraspHelper`, `GraspController`, `IKCaress`), `Shared\Controls\GameplayTool.cs`.
 - **`CurrentScene` consumers to audit when adding a scene**: `Shared\Features\CrossFader.cs:112`, `Shared\Features\Voice\LoadGameVoice.cs:130,160`, `Shared\Grasp\Helpers\GraspHelper.cs:94,459,562`, `Shared\Grasp\Parts\BendGoal.cs:33`, `Shared\Settings\KoikSettings.cs:662` (`UpdateIKEnable`), `SharedGame\Fixes\GameFixes.cs:48`.
 - **Debug helpers**: `Shared\Utils\DebugHooks.cs` (3 Harmony patches: Transform rotation setters, ADV scenario dump, ADV command log) behind `#if false`.
 
@@ -60,22 +60,21 @@ Run from repo root:
 - Deploy KKS: copy both DLLs to `<KKS>\BepInEx\plugins\KKS_VR\`; copy `bin\KKS\Libs\_Data\*` to `<KKS>\KoikatsuSunshine_Data\` and `<KKS>\CharaStudio_Data\` (provides `Plugins\openvr_api.dll`). Both KKS DLLs live in the same plugin folder.
 - Logs: BepInEx `LogOutput.log` (`[Logging] LogLevels = Debug`, `WriteUnityLog = true`); VRGIN `VRLog` funnels into it via `BepInExVrLogBackend`. Tail with `Get-Content <KKS>\BepInEx\LogOutput.log -Wait -Tail 50`.
 - Debugger (second resort): attach VS/dnSpyEx to `KoikatsuSunshine.exe` / `CharaStudio.exe`; our embedded PDBs work, `Assembly-CSharp` has no symbols, Harmony-patched methods breakpoint unreliably, breakpoints freeze VR.
+- Inspecting game APIs offline: NuGet cache has `IllusionLibs.KoikatsuSunshine.Assembly-CSharp\2021.9.17\lib\net46\Assembly-CSharp.dll` (KK: `IllusionLibs.Koikatu.Assembly-CSharp\2019.4.27.4\lib\net35\Assembly-CSharp.dll`). dnSpyEx is practical for IL/body analysis; metadata can also be read from pwsh via `System.Reflection.Metadata.PEReader` (use `MetadataTokens.EntityHandle` when resolving `BaseType`).
 - Studio is a fast sandbox for `Shared`-only features (camera/grasp/holders) but never exercises `KoikGameInterp`, scene interpreters or `HSceneInput`. FreeH for H scenes, saves for Talk. `PostBuild.bat` hook (gitignored) is the intended auto-deploy seam.
 - README: line 2 says "(Sunshine only)" but the CharaStudio section (line ~210) is outdated; README edits were proposed earlier but not applied.
 
-## Salon / esthetic scene (issue #18) findings
+## Code style
 
-- KKS-only content. KKS `Assembly-CSharp` has `EstheticScene` (scene root: `player`, `data`, `cameras`, `finishADV`, `ResultTalk`, `LoadADVInfo`), `EstheticProc` (per-girl state machine: `MainProc`, `OilingProc`, `OilingCamera`, `Oiling`, `DrippingProc`, `PoseChange`, `SetIcon`, `SetShortcutKey`, `EndAsync`), `Manager.EstheticManager` (central state: `EstheticMode`, `EstheticModeOil`, `TouchKind`, `IsTouch`, `OilRemainings`, `OilShoot`, `EstheticGauge`, `Points`, `Icons`, `IsBodyAction`, `PoseChange`, `EndKind`, `GetOilIcon`, `InitOil`, `IsNowOilShoot`, `SetPoint`), `Esthetic.EstheticHandCtrl` (`GetOnMouseCollider`, oil effect), `Esthetic.EstheticCameraBase` (mouse-driven camera: `InputMouseProc`, `InputKeyProc`, `InputTouchProc`, `isControlNow`), `Esthetic.EstheticSpriteCtrl` (body UI, oil drops, pose-change UI), `EstheticReaction`, `EstheticVoiceCtrl`, `EstheticEyeNeck`, `EstheticSeCtrl`, `EstheticHitCollisionEnableCtrl`. KK has **zero** `Esthetic*` types.
-- Repo has zero references to any of it. Issue #18 ("Cannot apply massage oil") is therefore a missing scene integration, not a broken handler.
-- Why it fails: H scene starts only through KKAPI `OnStartH` (an `HSceneProc` callback) so `HSceneInput` is never built; `DetectScene` knows only Talk/Action so salon falls through to `OtherScene`/`ActionScene`; gameplay is driven by mouse-collider hits (`OnMouse*` / `EstheticHandCtrl.GetOnMouseCollider`) and a mouse camera that is not `CameraControl_Ver2`, so `HandleMainCameraCo` logs `Unknown kind of main camera was added`.
-- Entering the salon for tests: get a follower and use the bed behind the hotel (per issue comments). Commenters also call it "Salon".
-- Inspecting KKS API without the game: NuGet cache has `IllusionLibs.KoikatsuSunshine.Assembly-CSharp\2021.9.17\lib\net46\Assembly-CSharp.dll` (KK: `IllusionLibs.Koikatu.Assembly-CSharp\2019.4.27.4\lib\net35\Assembly-CSharp.dll`). Metadata can be read with `System.Reflection.Metadata.PEReader` from pwsh (Add-Type `System.Reflection.Metadata`; use `MetadataTokens.EntityHandle` when resolving `BaseType`). dnSpyEx is the practical tool for IL/body analysis.
+- 4 spaces, Allman braces, LF line endings; most files carry a UTF-8 BOM. No `.editorconfig` or analyzer setup (`.editorconfig` is gitignored) — match the surrounding file.
+- Implementation types/members default to `internal`; private fields `_camelCase`; PascalCase properties/methods/types; `var` for locals; expression-bodied one-liners; `using static` for game/VRGIN enums (`HandCtrl`, `HFlag`, `Controller`) common.
+- Nullable reference types are off — use early-return null guards. `LangVersion=Preview`: collection expressions `[]`, switch expressions, target-typed `new`, `??=` are already in use.
+- `Shared`/`SharedGame` compile for KK (`net35`) too, so shared code must stay net35-API-safe; KKS-only blocks may use net472 APIs.
+- MonoBehaviours prefer VRGIN `ProtectedBehaviour` and override `OnAwake`/`OnStart`/`OnUpdate`/`OnLateUpdate`. Namespaces are consolidated, not folder-mirrored: `SharedGame\Interpreters\Input` + `Scenes` → `KK_VR.Interpreters`, `Interpreters\Patches` → `KK_VR.Patches`, cameras → `KK_VR.Camera`, holders/handlers → `KK_VR.Holders`/`KK_VR.Handlers`.
+- Logging: `VRPlugin.Logger.Log*` in main-game code, `VRLog.*` in `Shared`/VRGIN layer/camera code; prefix messages with scene/context; verbose logs behind `#if DEBUG` or commented out.
+- Comments: XML `<summary>` on types and non-obvious methods; inline comments explain why/game quirks (often informal). Commented-out legacy code is left in place — don't clean unrelated code.
 
 ## Gotchas
 
-- New `Shared`/`SharedGame` files need explicit registration in the `.projitems`.
 - Wrap all KKS-only code in `#if KKS` (files like `TalkScenePatches.cs` wrap the entire file in `#if KK`) and keep `KK_Game` compiling after touching shared code.
-- Do not reorder `KoikGameInterp.SceneType` values; append new ones and audit the `CurrentScene` consumers above.
-- `KoikSettings` statics are null in studio builds (see above).
-- `#if DEBUG` is always compiled, even in Release.
 - Version bump only at release time (`Shared\Constants.cs` feeds `release.ps1` zip names).
