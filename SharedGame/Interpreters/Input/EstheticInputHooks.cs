@@ -183,6 +183,11 @@ namespace KK_VR.Interpreters
             return _pressed[0] || _pressed[1];
         }
 
+        internal static bool IsTriggerHeld(int index)
+        {
+            return index >= 0 && index < _pressed.Length && _pressed[index];
+        }
+
         internal static float GetAxis(string axisName)
         {
             if (axisName == "Mouse X") return _mouseX;
@@ -293,6 +298,9 @@ namespace KK_VR.Interpreters
             float bestLocalDistance = float.MaxValue;
             Vector3 bestSample = default;
             Vector3 bestPoint = default;
+            RaycastHit bestHit = default;
+            var hasBestHit = false;
+            const float InsideEpsilon = 0.001f;
 
             for (int k = 0; k < count; k++)
             {
@@ -317,15 +325,29 @@ namespace KK_VR.Interpreters
                 {
                     var point = collider.ClosestPoint(sample);
                     var d = Vector3.Distance(point, sample);
-                    // Inside/on-surface samples return the sample itself and can't be raycast from;
-                    // ignore them in favour of a sample outside the collider.
-                    if (d <= 0.001f) return;
+                    // Inside/on-surface samples return the sample itself, so ClosestPoint
+                    // can't give a surface Hit. Fall back to a ray from outside the bounds.
+                    if (d <= InsideEpsilon)
+                    {
+                        if (TryGetSurfaceHitFromInside(collider, sample, out var insideHit, out var insideDistance)
+                            && insideDistance < bestLocalDistance)
+                        {
+                            bestLocalDistance = insideDistance;
+                            bestCollider = collider;
+                            bestSample = sample;
+                            bestPoint = insideHit.point;
+                            bestHit = insideHit;
+                            hasBestHit = true;
+                        }
+                        return;
+                    }
                     if (d < bestLocalDistance)
                     {
                         bestLocalDistance = d;
                         bestCollider = collider;
                         bestSample = sample;
                         bestPoint = point;
+                        hasBestHit = false;
                     }
                 }
             }
@@ -336,7 +358,12 @@ namespace KK_VR.Interpreters
             var dist = delta.magnitude;
             RaycastHit hit = default;
             var foundHit = false;
-            if (dist > 0.0001f)
+            if (hasBestHit)
+            {
+                hit = bestHit;
+                foundHit = true;
+            }
+            else if (dist > 0.0001f)
             {
                 var hits = Physics.RaycastAll(bestSample, delta / dist, dist + 0.05f, ~0, QueryTriggerInteraction.Ignore);
                 var nearest = float.MaxValue;
@@ -391,6 +418,38 @@ namespace KK_VR.Interpreters
             };
             if (info.kind == EstheticHandCtrl.ColliderKind.none) return false;
             distance = bestLocalDistance;
+            return true;
+        }
+
+        /// <summary>
+        /// Builds a surface hit for a sample that is inside or on the collider by casting
+        /// toward it from outside the collider's bounds.
+        /// </summary>
+        private static bool TryGetSurfaceHitFromInside(Collider collider, Vector3 sample, out RaycastHit hit, out float distance)
+        {
+            hit = default;
+            distance = float.MaxValue;
+            var bounds = collider.bounds;
+            var radius = bounds.extents.magnitude;
+            if (radius <= 0.00001f) return false;
+            var toSample = sample - bounds.center;
+            var direction = toSample.sqrMagnitude > 1e-8f ? toSample.normalized : Vector3.up;
+            var origin = bounds.center + direction * (radius + 0.05f);
+            var toTarget = sample - origin;
+            var length = toTarget.magnitude;
+            if (length <= 0.00001f) return false;
+            var hits = Physics.RaycastAll(origin, toTarget / length, length + 0.05f, ~0, QueryTriggerInteraction.Ignore);
+            var nearest = float.MaxValue;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                if (hits[i].collider == collider && hits[i].distance < nearest)
+                {
+                    nearest = hits[i].distance;
+                    hit = hits[i];
+                }
+            }
+            if (nearest == float.MaxValue) return false;
+            distance = Vector3.Distance(sample, hit.point);
             return true;
         }
 

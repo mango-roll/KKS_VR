@@ -65,22 +65,33 @@ namespace KK_VR.Patches
                 {
                     if (method.Name == "GetMouseButtonDown")
                     {
-                        yield return new CodeInstruction(OpCodes.Call, getDown);
+                        yield return ReplaceCall(instruction, getDown);
                         continue;
                     }
                     if (method.Name == "GetMouseButton")
                     {
-                        yield return new CodeInstruction(OpCodes.Call, getHeld);
+                        yield return ReplaceCall(instruction, getHeld);
                         continue;
                     }
                     if (method.Name == "GetAxis")
                     {
-                        yield return new CodeInstruction(OpCodes.Call, getAxis);
+                        yield return ReplaceCall(instruction, getAxis);
                         continue;
                     }
                 }
                 yield return instruction;
             }
+        }
+
+        /// <summary>
+        /// Replaces a call instruction while keeping labels and exception blocks attached.
+        /// </summary>
+        private static CodeInstruction ReplaceCall(CodeInstruction instruction, MethodInfo replacement)
+        {
+            var result = new CodeInstruction(OpCodes.Call, replacement);
+            result.labels.AddRange(instruction.labels);
+            result.blocks.AddRange(instruction.blocks);
+            return result;
         }
     }
 }

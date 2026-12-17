@@ -31,9 +31,22 @@ namespace KK_VR.Interpreters
         {
             base.HandleInput();
             EstheticInputHooks.Tick();
+            SyncTriggerState();
             if (_continuousRotation != 0f)
             {
                 RotateOrigin(_continuousRotation * (Time.deltaTime * 2f));
+            }
+        }
+
+        private void SyncTriggerState()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (_pressedButtons[i, 0] && !EstheticInputHooks.IsTriggerHeld(i))
+                {
+                    // Release was consumed by the menu laser path, or the hand vanished.
+                    _pressedButtons[i, 0] = false;
+                }
             }
         }
 

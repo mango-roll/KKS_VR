@@ -38,7 +38,7 @@ namespace KK_VR.Interpreters
         private float _managerReadyAt;
         private float _unloadedAt;
         private EstheticManager.Mode _lastMode;
-        private EstheticManager.End _lastEndKind;
+        private EstheticManager.End _lastEndKind = EstheticManager.End.none;
         private bool _warnedManagerStart;
         private bool _warnedProc;
         private bool _warnedCamera;
@@ -48,14 +48,18 @@ namespace KK_VR.Interpreters
         private GameObject _cameraHitBody;
         private bool _restoreLayerIgnore;
         private readonly CollisionDetectionMode[] _oldHandCollisionModes = new CollisionDetectionMode[2];
+        private readonly bool[] _oldHandKinematic = new bool[2];
         private bool _setHandContinuous;
+        private bool _setHandKinematic;
+        private readonly List<Collider> _ignoredHandColliders = new();
+        private readonly List<Collider> _ignoredCameraColliders = new();
         private readonly CapsuleCollider[] _handFrictionColliders = new CapsuleCollider[2];
         private readonly PhysicMaterial[] _oldHandMaterials = new PhysicMaterial[2];
         private PhysicMaterial _salonHandMaterial;
         private bool _hitBodyFrozen;
         private bool _warnedHitBody;
         private float _hitBodyUnfreezeAt = -1f;
-        private EstheticManager.Pose _frozenPose;
+        private EstheticManager.Pose _frozenPose = EstheticManager.Pose.none;
         private float _lastFeedbackGauge;
         private float _nextRubHapticAt;
 
@@ -87,6 +91,16 @@ namespace KK_VR.Interpreters
                 _scene != null ? _scene.name : "null",
                 string.Join(",", Manager.Scene.NowSceneNames));
 
+            var hands = HandHolder.GetHands;
+            for (int i = 0; i < hands.Count && i < 2; i++)
+            {
+                var hand = hands[i];
+                if (hand == null) continue;
+                var rb = hand.GetComponent<Rigidbody>();
+                if (rb == null) continue;
+                _oldHandKinematic[i] = rb.isKinematic;
+                _setHandKinematic = true;
+            }
             // Physical touch: hands must be dynamic bodies so they collide with the salon body.
             HandHolder.SetKinematic(false);
             HandHolder.VelocityMove = true;
@@ -107,7 +121,6 @@ namespace KK_VR.Interpreters
             VRLog.Info("EstheticScene: hands dynamic velocity-move, hand/hitbody layer collision ignored was {0}, now {1}",
                 layerIgnored, Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer));
 
-            var hands = HandHolder.GetHands;
             for (int i = 0; i < hands.Count && i < 2; i++)
             {
                 var hand = hands[i];
@@ -151,41 +164,7 @@ namespace KK_VR.Interpreters
             VRLog.Info("EstheticScene: end (current = {0}, procUnloaded = {1}, resultAdvActive = {2}, scenes = {3})",
                 KoikGameInterp.CurrentScene, _procUnloaded, _resultAdvActive,
                 string.Join(",", Manager.Scene.NowSceneNames));
-            if (_restoreLayerIgnore)
-            {
-                Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, true);
-                _restoreLayerIgnore = false;
-            }
-            if (_setHandContinuous)
-            {
-                var hands = HandHolder.GetHands;
-                for (int i = 0; i < hands.Count && i < 2; i++)
-                {
-                    var hand = hands[i];
-                    if (hand == null) continue;
-                    var rb = hand.GetComponent<Rigidbody>();
-                    if (rb != null)
-                    {
-                        rb.collisionDetectionMode = _oldHandCollisionModes[i];
-                    }
-                }
-                _setHandContinuous = false;
-            }
-            HandHolder.VelocityMove = false;
-            for (int i = 0; i < 2; i++)
-            {
-                if (_handFrictionColliders[i] != null)
-                {
-                    _handFrictionColliders[i].material = _oldHandMaterials[i];
-                    _handFrictionColliders[i] = null;
-                    _oldHandMaterials[i] = null;
-                }
-            }
-            if (_salonHandMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_salonHandMaterial);
-                _salonHandMaterial = null;
-            }
+            RestoreHandPhysics();
             EstheticInputHooks.Reset();
             _manager = null;
             _proc = null;
@@ -228,21 +207,23 @@ namespace KK_VR.Interpreters
 
             if (!_managerStarted)
             {
-                if (!EstheticManager.isStart)
-                {
-                    _sawManagerNotStarted = true;
-                }
-                else if (_sawManagerNotStarted)
+                if (EstheticManager.isStart)
                 {
                     _managerStarted = true;
-                    VRLog.Info("EstheticScene: EstheticManager.Start completed");
+                    VRLog.Info(_sawManagerNotStarted
+                        ? "EstheticScene: EstheticManager.Start completed"
+                        : "EstheticScene: EstheticManager.Start completed (already started)");
                 }
-                else if (Time.unscaledTime - _managerReadyAt > ExpectedWait)
+                else
                 {
-                    WarnOnce(ref _warnedManagerStart,
-                        "EstheticScene: EstheticManager.Start not observed, isStart = {0} ({1:F1}s after manager ready, scenes = {2})",
-                        EstheticManager.isStart, Time.unscaledTime - _managerReadyAt,
-                        string.Join(",", Manager.Scene.NowSceneNames));
+                    _sawManagerNotStarted = true;
+                    if (Time.unscaledTime - _managerReadyAt > ExpectedWait)
+                    {
+                        WarnOnce(ref _warnedManagerStart,
+                            "EstheticScene: EstheticManager.Start not observed, isStart = {0} ({1:F1}s after manager ready, scenes = {2})",
+                            EstheticManager.isStart, Time.unscaledTime - _managerReadyAt,
+                            string.Join(",", Manager.Scene.NowSceneNames));
+                    }
                 }
             }
 
@@ -392,6 +373,7 @@ namespace KK_VR.Interpreters
 
         private void IgnoreHandCollisions(GameObject camHitBody)
         {
+            RevertIgnoredCollisions();
             var camColliders = camHitBody.GetComponentsInChildren<Collider>(true);
             var hands = HandHolder.GetHands;
             var pairs = 0;
@@ -404,6 +386,8 @@ namespace KK_VR.Interpreters
                     foreach (var camCollider in camColliders)
                     {
                         Physics.IgnoreCollision(handCollider, camCollider, true);
+                        _ignoredHandColliders.Add(handCollider);
+                        _ignoredCameraColliders.Add(camCollider);
                         pairs++;
                     }
                 }
@@ -413,6 +397,69 @@ namespace KK_VR.Interpreters
             if (camColliders.Length == 0)
             {
                 VRLog.Warn("EstheticScene: camera hit body {0} has no colliders", camHitBody.name);
+            }
+        }
+
+        private void RevertIgnoredCollisions()
+        {
+            for (int i = 0; i < _ignoredHandColliders.Count; i++)
+            {
+                var handCollider = _ignoredHandColliders[i];
+                var camCollider = _ignoredCameraColliders[i];
+                if (handCollider != null && camCollider != null)
+                {
+                    Physics.IgnoreCollision(handCollider, camCollider, false);
+                }
+            }
+            _ignoredHandColliders.Clear();
+            _ignoredCameraColliders.Clear();
+        }
+
+        /// <summary>
+        /// Restores the hand physics state changed for the salon. Safe to call more than once.
+        /// </summary>
+        private void RestoreHandPhysics()
+        {
+            RevertIgnoredCollisions();
+            if (_restoreLayerIgnore)
+            {
+                Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, true);
+                _restoreLayerIgnore = false;
+            }
+            var hands = HandHolder.GetHands;
+            for (int i = 0; i < hands.Count && i < 2; i++)
+            {
+                var hand = hands[i];
+                if (hand == null) continue;
+                var rb = hand.GetComponent<Rigidbody>();
+                if (rb == null) continue;
+                rb.velocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+                if (_setHandContinuous)
+                {
+                    rb.collisionDetectionMode = _oldHandCollisionModes[i];
+                }
+                if (_setHandKinematic)
+                {
+                    rb.isKinematic = _oldHandKinematic[i];
+                }
+            }
+            _setHandContinuous = false;
+            _setHandKinematic = false;
+            HandHolder.VelocityMove = false;
+            for (int i = 0; i < 2; i++)
+            {
+                if (_handFrictionColliders[i] != null)
+                {
+                    _handFrictionColliders[i].material = _oldHandMaterials[i];
+                    _handFrictionColliders[i] = null;
+                    _oldHandMaterials[i] = null;
+                }
+            }
+            if (_salonHandMaterial != null)
+            {
+                UnityEngine.Object.Destroy(_salonHandMaterial);
+                _salonHandMaterial = null;
             }
         }
 
@@ -491,6 +538,7 @@ namespace KK_VR.Interpreters
             _managerLoaded = false;
             _procUnloaded = true;
             _unloadedAt = Time.unscaledTime;
+            RestoreHandPhysics();
             _manager = null;
             _proc = null;
             _camera = null;
