@@ -282,6 +282,10 @@ There is no other `EndAsync` caller. (Escape calls `ShortcutKey._GameEnd` ->
   `CameraKiller`s them after `VRGUI.CatchCanvas` redirects canvas worldCamera to
   `_VRGUICamera`.
 
+### Camera collision proxies
+
+- `EstheticProc.SetCameraHitObject` loads `ObjCameraHitBody` from `esthetic/prefabs/00.unity3d` (`ke_f_00` or `ke_f_01` via pose table) and parents it under a female body bone (`parentCameraHitObject`). The prefab has no MonoBehaviours, only `BoxCollider`/`CapsuleCollider`s (non-trigger) on layer 11 (`Map`) tagged `H/Ground`: e.g. `ke_f_00` `Capsule` scale `(0.45, 0.95, 0.45)`, radius 0.5, height 2 → ~0.225 m radius, plus `Cube`/`Cube (1)` boxes (~0.47×0.4×1 and ~0.47×0.3×1). `EstheticCameraHitBodyVisible` listens for `H/Ground` triggers (camera `viewCollider` on the esthetic camera) to hide/show the female. These colliders also collide with the VR hand's dynamic Rigidbody (layer 10) and explain the observed ~25 cm physical wall around the female; hands must `Physics.IgnoreCollision` these colliders (or equivalent) while leaving camera trigger detection intact.
+
 ### Camera implications
 
 - `EstheticCameraBase`/`EstheticCamera` should be disabled in VR (`enabled = false`)

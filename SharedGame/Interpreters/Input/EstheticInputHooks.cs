@@ -1,0 +1,341 @@
+#if KKS
+using System;
+using Esthetic;
+using KK_VR.Holders;
+using UnityEngine;
+using Valve.VR;
+using VRGIN.Core;
+
+namespace KK_VR.Interpreters
+{
+    /// <summary>
+    /// Bridges VR controller/hand state into the KKS esthetic scene's mouse-based
+    /// gameplay.
+    ///
+    /// The game queries a screen-space mouse cursor (GetOnMouseCollider) and reads
+    /// Input.GetMouseButton*/GetAxis("Mouse X"/"Mouse Y") from EstheticProc.
+    /// In VR the hand is physical: it collides with the female's hit body colliders
+    /// and the contact itself selects the body sextant (ColliderKind) and provides
+    /// the hit point. Trigger clicks/holds are latched from EstheticSceneInput and
+    /// hand movement while rubbing supplies synthetic Mouse X/Y magnitude.
+    ///
+    /// Research build: unexpected states are logged once and execution continues.
+    /// </summary>
+    internal static class EstheticInputHooks
+    {
+        // Gauge needs 100 points at 0.1 per movement-magnitude unit => 1000 units.
+        // 400 units per metre of hand travel ~= 10s of +-8cm rubbing; tune in headset.
+        private const float RubbingScale = 400f;
+        private const float ContactMargin = 0.012f;
+        private const int DownEdgeGraceFrames = 1;
+
+        private static readonly bool[] _pressed = new bool[2];
+        private static readonly bool[] _warnedHand = new bool[2];
+        private static readonly bool[] _hasLastHandPos = new bool[2];
+        private static readonly Vector3[] _lastHandPos = new Vector3[2];
+        private static readonly CapsuleCollider[] _contactCapsules = new CapsuleCollider[2];
+        private static readonly Collider[] _overlapBuffer = new Collider[32];
+
+        private static bool _downPending;
+        private static int _downFrame;
+        private static float _mouseX;
+        private static float _mouseY;
+        private static bool _warnedHitBuild;
+        private static bool _warnedOverflow;
+
+        internal static void Reset()
+        {
+            _pressed[0] = false;
+            _pressed[1] = false;
+            _warnedHand[0] = false;
+            _warnedHand[1] = false;
+            _hasLastHandPos[0] = false;
+            _hasLastHandPos[1] = false;
+            _contactCapsules[0] = null;
+            _contactCapsules[1] = null;
+            _downPending = false;
+            _downFrame = 0;
+            _mouseX = 0f;
+            _mouseY = 0f;
+            _warnedHitBuild = false;
+            _warnedOverflow = false;
+        }
+
+        internal static void OnTrigger(int index, bool press)
+        {
+            if (index < 0 || index > 1) return;
+            _pressed[index] = press;
+            if (press)
+            {
+                _downPending = true;
+                _downFrame = Time.frameCount;
+            }
+        }
+
+        /// <summary>
+        /// Called every frame from EstheticSceneInput.HandleInput.
+        /// </summary>
+        internal static void Tick()
+        {
+            SyncHeldState();
+
+            var moved = 0f;
+            for (int i = 0; i < 2; i++)
+            {
+                if (!TryGetHand(i, out var hand))
+                {
+                    _hasLastHandPos[i] = false;
+                    continue;
+                }
+                var pos = hand.transform.position;
+                if (_pressed[i] && _hasLastHandPos[i])
+                {
+                    moved += (pos - _lastHandPos[i]).magnitude;
+                }
+                _lastHandPos[i] = pos;
+                _hasLastHandPos[i] = true;
+            }
+            _mouseX = moved * RubbingScale;
+            _mouseY = 0f;
+        }
+
+        internal static bool GetMouseButtonDown(int button)
+        {
+            if (button != 0 || !_downPending) return false;
+            var frame = Time.frameCount;
+            if (frame > _downFrame + DownEdgeGraceFrames)
+            {
+                _downPending = false;
+                return false;
+            }
+            _downPending = false;
+            return true;
+        }
+
+        internal static bool GetMouseButton(int button)
+        {
+            if (button != 0) return false;
+            return _pressed[0] || _pressed[1];
+        }
+
+        internal static float GetAxis(string axisName)
+        {
+            if (axisName == "Mouse X") return _mouseX;
+            if (axisName == "Mouse Y") return _mouseY;
+            return 0f;
+        }
+
+        internal static EstheticHandCtrl.HitColliderInfo GetHitColliderInfo()
+        {
+            bool anyPressed = _pressed[0] || _pressed[1];
+            EstheticHandCtrl.HitColliderInfo bestInfo = null;
+            float bestDistance = float.MaxValue;
+            for (int i = 0; i < 2; i++)
+            {
+                if (anyPressed && !_pressed[i]) continue;
+                if (!TryGetHand(i, out var hand)) continue;
+                if (!TryGetContactHit(i, hand, out var info, out var distance)) continue;
+                if (info != null && distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestInfo = info;
+                }
+            }
+            return bestInfo ?? new EstheticHandCtrl.HitColliderInfo();
+        }
+
+        private static void SyncHeldState()
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (!_pressed[i]) continue;
+                if (!TryGetHand(i, out var hand))
+                {
+                    _pressed[i] = false;
+                    continue;
+                }
+                var controller = hand.Controller;
+                if (controller == null || controller.Input == null) continue;
+                if (!controller.Input.GetPress(EVRButtonId.k_EButton_SteamVR_Trigger))
+                {
+                    _pressed[i] = false;
+                }
+            }
+        }
+
+        private static bool TryGetHand(int index, out HandHolder hand)
+        {
+            var hands = HandHolder.GetHands;
+            if (hands.Count > index && hands[index] != null)
+            {
+                hand = hands[index];
+                return true;
+            }
+            hand = null;
+            if (!_warnedHand[index])
+            {
+                _warnedHand[index] = true;
+                VRLog.Warn("EstheticInputHooks: hand {0} unavailable (count = {1})", index, hands.Count);
+            }
+            return false;
+        }
+
+        private static bool TryGetContactHit(int index, HandHolder hand, out EstheticHandCtrl.HitColliderInfo info, out float distance)
+        {
+            info = null;
+            distance = float.MaxValue;
+
+            var transform = hand.transform;
+            var capsule = _contactCapsules[index];
+            if (capsule == null)
+            {
+                capsule = hand.GetComponent<CapsuleCollider>();
+                _contactCapsules[index] = capsule;
+            }
+
+            Vector3 center;
+            Vector3 axis;
+            float radius;
+            float halfHeight;
+            if (capsule != null)
+            {
+                var scale = transform.lossyScale;
+                var maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+                radius = capsule.radius * maxScale;
+                var height = Mathf.Max(capsule.height * maxScale, radius * 2f);
+                halfHeight = Mathf.Max(0f, height * 0.5f - radius);
+                center = transform.TransformPoint(capsule.center);
+                axis = transform.TransformDirection(capsule.direction == 0 ? Vector3.right : capsule.direction == 1 ? Vector3.up : Vector3.forward);
+            }
+            else
+            {
+                radius = 0.035f;
+                halfHeight = 0f;
+                center = transform.position;
+                axis = transform.forward;
+            }
+
+            var p0 = center - axis * halfHeight;
+            var p1 = center + axis * halfHeight;
+            var count = Physics.OverlapCapsuleNonAlloc(p0, p1, radius + ContactMargin, _overlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+            if (count == _overlapBuffer.Length && !_warnedOverflow)
+            {
+                _warnedOverflow = true;
+                VRLog.Warn("EstheticInputHooks: overlap buffer full for hand {0}", index);
+            }
+
+            Collider bestCollider = null;
+            float bestLocalDistance = float.MaxValue;
+            Vector3 bestSample = default;
+            Vector3 bestPoint = default;
+
+            for (int k = 0; k < count; k++)
+            {
+                var collider = _overlapBuffer[k];
+                if (collider == null) continue;
+                var tag = collider.tag;
+                if (tag == null || tag.IndexOf("esthetic/", StringComparison.Ordinal) < 0) continue;
+
+                CheckSample(center);
+                if (halfHeight > 0f)
+                {
+                    CheckSample(p0);
+                    CheckSample(p1);
+                }
+
+                void CheckSample(Vector3 sample)
+                {
+                    var point = collider.ClosestPoint(sample);
+                    var d = Vector3.Distance(point, sample);
+                    if (d < bestLocalDistance)
+                    {
+                        bestLocalDistance = d;
+                        bestCollider = collider;
+                        bestSample = sample;
+                        bestPoint = point;
+                    }
+                }
+            }
+
+            if (bestCollider == null) return false;
+
+            var delta = bestPoint - bestSample;
+            var dist = delta.magnitude;
+            RaycastHit hit = default;
+            var foundHit = false;
+            if (dist > 0.0001f)
+            {
+                var hits = Physics.RaycastAll(bestSample, delta / dist, dist + 0.05f, ~0, QueryTriggerInteraction.Ignore);
+                var nearest = float.MaxValue;
+                for (int i = 0; i < hits.Length; i++)
+                {
+                    if (hits[i].collider == bestCollider && hits[i].distance < nearest)
+                    {
+                        nearest = hits[i].distance;
+                        hit = hits[i];
+                        foundHit = true;
+                    }
+                }
+            }
+            if (!foundHit)
+            {
+                var boundsCenter = bestCollider.bounds.center;
+                var toBounds = boundsCenter - center;
+                if (toBounds.sqrMagnitude > 1e-6f)
+                {
+                    var hits = Physics.RaycastAll(center, toBounds.normalized, toBounds.magnitude + bestCollider.bounds.extents.magnitude + 0.1f, ~0, QueryTriggerInteraction.Ignore);
+                    var nearest = float.MaxValue;
+                    for (int i = 0; i < hits.Length; i++)
+                    {
+                        if (hits[i].collider == bestCollider && hits[i].distance < nearest)
+                        {
+                            nearest = hits[i].distance;
+                            hit = hits[i];
+                            foundHit = true;
+                        }
+                    }
+                }
+            }
+            if (!foundHit)
+            {
+                if (!_warnedHitBuild)
+                {
+                    _warnedHitBuild = true;
+                    VRLog.Warn("EstheticInputHooks: contact collider {0} but no raycast hit (point={1}, dist={2:F3}, sample={3})",
+                        bestCollider.name, bestPoint, bestLocalDistance, bestSample);
+                }
+                return false;
+            }
+
+            info = new EstheticHandCtrl.HitColliderInfo
+            {
+                kind = KindFromTag(bestCollider.tag),
+                hit = hit
+            };
+            if (info.kind == EstheticHandCtrl.ColliderKind.none) return false;
+            distance = bestLocalDistance;
+            return true;
+        }
+
+        private static EstheticHandCtrl.ColliderKind KindFromTag(string tag)
+        {
+            switch (tag)
+            {
+                case "esthetic/mune/F/L": return EstheticHandCtrl.ColliderKind.mune_F_L;
+                case "esthetic/mune/F/R": return EstheticHandCtrl.ColliderKind.mune_F_R;
+                case "esthetic/hara/F/L": return EstheticHandCtrl.ColliderKind.hara_F_L;
+                case "esthetic/hara/F/R": return EstheticHandCtrl.ColliderKind.hara_F_R;
+                case "esthetic/haraUnder/F/L": return EstheticHandCtrl.ColliderKind.haraU_F_L;
+                case "esthetic/haraUnder/F/R": return EstheticHandCtrl.ColliderKind.haraU_F_R;
+                case "esthetic/mune/B/L": return EstheticHandCtrl.ColliderKind.mune_B_L;
+                case "esthetic/mune/B/R": return EstheticHandCtrl.ColliderKind.mune_B_R;
+                case "esthetic/hara/B/L": return EstheticHandCtrl.ColliderKind.hara_B_L;
+                case "esthetic/hara/B/R": return EstheticHandCtrl.ColliderKind.hara_B_R;
+                case "esthetic/haraUnder/B/L": return EstheticHandCtrl.ColliderKind.haraU_B_L;
+                case "esthetic/haraUnder/B/R": return EstheticHandCtrl.ColliderKind.haraU_B_R;
+                default: return EstheticHandCtrl.ColliderKind.none;
+            }
+        }
+    }
+}
+#endif

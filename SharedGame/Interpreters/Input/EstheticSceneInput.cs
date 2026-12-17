@@ -8,10 +8,9 @@ namespace KK_VR.Interpreters
 {
     /// <summary>
     /// Controller input for the KKS salon/esthetic scene.
-    /// Gameplay input is polled by the game itself and gets bridged from controller
-    /// state in a later step. For now this owns the trigger flag (consumed so it
-    /// doesn't fall through to GripMove) and touchpad Left/Right yaw rotation of
-    /// the VR rig around the head.
+    /// Trigger state is forwarded to EstheticInputHooks (consumed so it doesn't
+    /// fall through to GripMove); touchpad Left/Right rotates the VR rig around
+    /// the head.
     /// </summary>
     internal class EstheticSceneInput : SceneInput
     {
@@ -21,13 +20,17 @@ namespace KK_VR.Interpreters
         {
             _pressedButtons[0, 0] = false;
             _pressedButtons[1, 0] = false;
+            _pressedButtons[0, 2] = false;
+            _pressedButtons[1, 2] = false;
             _continuousRotation = 0f;
+            EstheticInputHooks.Reset();
             base.OnDisable();
         }
 
         internal override void HandleInput()
         {
             base.HandleInput();
+            EstheticInputHooks.Tick();
             if (_continuousRotation != 0f)
             {
                 RotateOrigin(_continuousRotation * (Time.deltaTime * 2f));
@@ -63,7 +66,19 @@ namespace KK_VR.Interpreters
         protected override bool OnTrigger(int index, bool press)
         {
             _pressedButtons[index, 0] = press;
+            EstheticInputHooks.OnTrigger(index, press);
             return true;
+        }
+
+        protected override bool OnTouchpad(int index, bool press)
+        {
+            if (press && IsTriggerPress(index))
+            {
+                // Trigger is pouring/rubbing; don't swap the hand model item.
+                _pressedButtons[index, 2] = true;
+                return true;
+            }
+            return base.OnTouchpad(index, press);
         }
 
         private void Rotation(float degrees)

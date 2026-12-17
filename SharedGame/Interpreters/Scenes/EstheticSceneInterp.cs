@@ -1,5 +1,6 @@
 #if KKS
 using Esthetic;
+using KK_VR.Holders;
 using Manager;
 using UnityEngine;
 using VRGIN.Core;
@@ -20,6 +21,9 @@ namespace KK_VR.Interpreters
     internal class EstheticSceneInterp : SceneInterpreter
     {
         private const float ExpectedWait = 5f;
+        // Hand colliders sit on layer 10 (Chara); the low hit body colliders use layer 25.
+        private const int HandLayer = 10;
+        private const int HitBodyLayer = 25;
 
         private readonly EstheticScene _scene;
         private EstheticManager _manager;
@@ -38,7 +42,21 @@ namespace KK_VR.Interpreters
         private bool _warnedProc;
         private bool _warnedCamera;
         private bool _warnedSpriteCtrl;
+        private bool _warnedCameraHitBody;
         private bool _resultAdvActive;
+        private GameObject _cameraHitBody;
+        private bool _restoreLayerIgnore;
+
+        private bool _stateLogged;
+        private EstheticManager.ModeOil _lastModeOil;
+        private EstheticHandCtrl.ColliderKind _lastTouchKind;
+        private EstheticManager.Pose _lastPose;
+        private EstheticManager.Pose _lastPoseChange;
+        private bool _lastIsTouch;
+        private bool _lastIsAddPoint;
+        private int _lastGaugeBucket = -1;
+        private bool _wasOiling;
+        private float _oilingStartedAt;
 
         internal EstheticSceneInterp(MonoBehaviour behaviour)
         {
@@ -56,6 +74,17 @@ namespace KK_VR.Interpreters
                 KoikGameInterp.CurrentScene,
                 _scene != null ? _scene.name : "null",
                 string.Join(",", Manager.Scene.NowSceneNames));
+
+            // Physical touch: hands must be dynamic bodies so they collide with the salon body.
+            HandHolder.SetKinematic(false);
+            var layerIgnored = Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer);
+            if (layerIgnored)
+            {
+                Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, false);
+                _restoreLayerIgnore = true;
+            }
+            VRLog.Info("EstheticScene: hands dynamic, hand/hitbody layer collision ignored = {0}", layerIgnored);
+
             base.OnStart();
         }
 
@@ -64,10 +93,17 @@ namespace KK_VR.Interpreters
             VRLog.Info("EstheticScene: end (current = {0}, procUnloaded = {1}, resultAdvActive = {2}, scenes = {3})",
                 KoikGameInterp.CurrentScene, _procUnloaded, _resultAdvActive,
                 string.Join(",", Manager.Scene.NowSceneNames));
+            if (_restoreLayerIgnore)
+            {
+                Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, true);
+                _restoreLayerIgnore = false;
+            }
+            EstheticInputHooks.Reset();
             _manager = null;
             _proc = null;
             _camera = null;
             _spriteCtrl = null;
+            _cameraHitBody = null;
         }
 
         internal override void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
@@ -167,8 +203,112 @@ namespace KK_VR.Interpreters
                 }
             }
 
-            _lastMode = _manager.EstheticMode;
-            _lastEndKind = _manager.EndKind;
+            var camHitBody = _manager.ObjCameraHitBody;
+            if (camHitBody != _cameraHitBody)
+            {
+                if (_cameraHitBody != null && camHitBody == null)
+                {
+                    VRLog.Warn("EstheticScene: ObjCameraHitBody disappeared while manager alive (was {0})", _cameraHitBody.name);
+                }
+                _cameraHitBody = camHitBody;
+                if (camHitBody != null)
+                {
+                    IgnoreHandCollisions(camHitBody);
+                }
+            }
+            else if (_cameraHitBody == null && Time.unscaledTime - _managerReadyAt > ExpectedWait)
+            {
+                WarnOnce(ref _warnedCameraHitBody,
+                    "EstheticScene: EstheticManager.ObjCameraHitBody still null ({0:F1}s after manager ready, isStart = {1})",
+                    Time.unscaledTime - _managerReadyAt, EstheticManager.isStart);
+            }
+
+            LogGameplayState();
+        }
+
+        private void IgnoreHandCollisions(GameObject camHitBody)
+        {
+            var camColliders = camHitBody.GetComponentsInChildren<Collider>(true);
+            var hands = HandHolder.GetHands;
+            var pairs = 0;
+            foreach (var hand in hands)
+            {
+                if (hand == null) continue;
+                var handColliders = hand.GetComponentsInChildren<Collider>(true);
+                foreach (var handCollider in handColliders)
+                {
+                    foreach (var camCollider in camColliders)
+                    {
+                        Physics.IgnoreCollision(handCollider, camCollider, true);
+                        pairs++;
+                    }
+                }
+            }
+            VRLog.Info("EstheticScene: hands ignore camera hit body {0} ({1} pairs, hands = {2}, camColliders = {3})",
+                camHitBody.name, pairs, hands.Count, camColliders.Length);
+            if (camColliders.Length == 0)
+            {
+                VRLog.Warn("EstheticScene: camera hit body {0} has no colliders", camHitBody.name);
+            }
+        }
+
+        private void LogGameplayState()
+        {
+            var mode = _manager.EstheticMode;
+            var modeOil = _manager.EstheticModeOil;
+            var touchKind = _manager.TouchKind;
+            var pose = _manager.NowPose;
+            var poseChange = _manager.PoseChange;
+            var isTouch = _manager.IsTouch;
+            var isAddPoint = _manager.IsAddPoint;
+            var endKind = _manager.EndKind;
+            var gauge = _manager.EstheticGauge;
+            var oiling = mode == EstheticManager.Mode.oiling && modeOil == EstheticManager.ModeOil.oiling;
+
+            if (!_stateLogged || mode != _lastMode || modeOil != _lastModeOil || touchKind != _lastTouchKind
+                || pose != _lastPose || poseChange != _lastPoseChange || isTouch != _lastIsTouch
+                || isAddPoint != _lastIsAddPoint || endKind != _lastEndKind)
+            {
+                if (oiling && !_wasOiling)
+                {
+                    _oilingStartedAt = Time.unscaledTime;
+                }
+                var remainings = _manager.OilRemainings;
+                string front = "?";
+                string back = "?";
+                if (remainings != null && remainings.Length > 0)
+                {
+                    front = $"{remainings[0].RemainingCount()}/{remainings[0].max}";
+                }
+                if (remainings != null && remainings.Length > 1)
+                {
+                    back = $"{remainings[1].RemainingCount()}/{remainings[1].max}";
+                }
+                VRLog.Info("EstheticScene: state ({0}): mode = {1}, modeOil = {2}, touch = {3}, pose = {4}, gauge = {5:F1}, isTouch = {6}, isAddPoint = {7}, poseChange = {8}, end = {9}, oil front/back = {10}/{11}",
+                    _stateLogged ? "change" : "initial", mode, modeOil, touchKind, pose, gauge,
+                    isTouch, isAddPoint, poseChange, endKind, front, back);
+                _stateLogged = true;
+                _lastMode = mode;
+                _lastModeOil = modeOil;
+                _lastTouchKind = touchKind;
+                _lastPose = pose;
+                _lastPoseChange = poseChange;
+                _lastIsTouch = isTouch;
+                _lastIsAddPoint = isAddPoint;
+                _lastEndKind = endKind;
+                _lastGaugeBucket = Mathf.Clamp((int)(gauge / 25f), 0, 4);
+            }
+            _wasOiling = oiling;
+            _lastMode = mode;
+            _lastEndKind = endKind;
+
+            var gaugeBucket = Mathf.Clamp((int)(gauge / 25f), 0, 4);
+            if (gaugeBucket != _lastGaugeBucket)
+            {
+                _lastGaugeBucket = gaugeBucket;
+                VRLog.Info("EstheticScene: gauge bucket {0} at {1:F1} ({2:F1}s after oiling start, touch = {3}, isHalfPointOver = {4})",
+                    gaugeBucket * 25, gauge, Time.unscaledTime - _oilingStartedAt, touchKind, _manager.IsHalfPointOver);
+            }
         }
 
         private void OnManagerUnloaded()
@@ -180,6 +320,7 @@ namespace KK_VR.Interpreters
             _proc = null;
             _camera = null;
             _spriteCtrl = null;
+            _cameraHitBody = null;
 
             var procSceneLoaded = Manager.Scene.GetScene("EstheticProc").isLoaded;
             var current = KoikGameInterp.CurrentScene;
