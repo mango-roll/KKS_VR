@@ -471,17 +471,84 @@ Interpretation:
   `VRGUI`/`GUIQuad` path; `Canvas` and `EffectCanvas` are both captured. Exit via
   `btnExit` / result ADV / return to hotel works in the baseline.
 
-Still to verify in later implementation passes:
+### Step 2 lifecycle checkpoint (research build, 2026-12-16 22:28)
 
-1. `EstheticScene.Awake` hook timing with `Scene.NowSceneNames` and lazy manager
-   resolution; no exceptions when the `EstheticProc` scene loads/unloads.
-2. First-time `Tutorial.Category.Esthetic` dialog through the laser/quad path
-   (only exit was exercised in baseline), plus `EstheticSpriteCtrl.uiCamera`-based
-   point/heart UI effect alignment. Pose/clothes/config buttons use the same
-   `GUIQuad`/laser uGUI path as the confirmed exit button and are assumed to work
-   (out of scope for now).
-3. New interpreter `CurrentScene` logging and camera-control checkpoint logs on a
-   build containing the implementation.
+Build: repo build `a200d86` (step 2 scaffold + research diagnostics) deployed to
+`BepInEx\plugins\KKS_VR`. Log: `salon-step2.log`.
+
+Headset observations:
+
+- Entered via the same hotel action point; entry ADV completed normally.
+- Looking around worked; grip-move worked.
+- Thumbstick/touchpad rotate did nothing (no warp to an empty scene anymore).
+- Config/clothes GUI worked; exit worked; entered a Talk scene afterwards.
+- Hand model appeared. Could not touch the female: physical collision stopped the
+  hand roughly 25 cm from the visible skin surface; forcing it made the hand
+  appear through on the other side.
+- Trigger on the body did nothing (expected: gameplay input bridge not
+  implemented yet; trigger is consumed so it does not fall through to GripMove).
+
+Log evidence:
+
+- `[0134]` `ActionSceneInterp.OnDisable` (roaming interpreter was active after
+  entry ADV), then `EstheticScene: start (current = EstheticScene, go =
+  EstheticScene, scenes = EstheticScene,Action)` from `EstheticScene.Awake`
+  postfix; `EstheticScene` already in `NowSceneNames`, `EstheticProc` not yet.
+- `[0134]` `EstheticScene: scene loaded EstheticScene (Additive)`,
+  `scene loaded EstheticProc (Additive)`, then same frame `EstheticManager ready
+  (isStart = False)`, `EstheticProc ready`, `camera ready at (0.0, 1.2, 2.6) /
+  (353.5, 180.0, 0.0)` (prefab pose, before `CameraDataLoad`), `sprite ctrl
+  ready`. All lazy lookups resolved on the first try; no timeout or mismatch
+  warnings from the research diagnostics.
+- `[0134]` VRGUI `Add EffectCanvas` / `Add Canvas` (`ScreenSpaceCamera`); three
+  `Camera` objects detected (`MainCamera` + two `SubCamera` UI cameras).
+- `[0135]` `EstheticManager.Start completed`; `Unknown kind of main camera was
+  added: Camera` still present (expected until step 3).
+- `[0248]` `EstheticProc unloaded (result ADV)` (expected classification), then
+  `result ADV active (0.0s...)`; `[0253]` `result ADV inactive (5.0s...)`.
+- `[0253]` `EstheticScene: end (current = OtherScene, procUnloaded = True,
+  resultAdvActive = False, scenes = EstheticScene,Action)` from
+  `EstheticScene.OnDestroy` -> `EndScene(EstheticScene)`; no `EstheticPatches`
+  mismatch warnings.
+- `[0253]` `ActionSceneInterp.ResetCamera succeeded`; `[0254]`
+  `SceneLoaded:HotelLobby:Additive` + `ResetCamera succeeded`. No `KKS_VR`
+  exceptions during salon; no `EstheticScene`/`EstheticPatches` warnings logged.
+
+Interpretation:
+
+- Awake/OnDestroy hook ordering and lazy resolution are confirmed. Appending
+  `SceneType.EstheticScene` stops `DetectScene` from switching interpreters
+  during the salon: thumbstick rotate no longer reaches `ActionSceneInput`.
+- `EstheticProc` scene, manager, camera and UI were all available in the same
+  frame as `EstheticScene` load here (still after `EstheticScene.Awake`).
+- Initial camera pose at load is `(0, 1.2, 2.6) / (353.5, 180, 0)`; real salon
+  placement from `CameraDataLoad` must wait for `EstheticProc.Init` (step 3).
+- Physical hand collision ~25 cm from skin needs handling in step 4: likely
+  convex `objHitBody` MeshColliders (`p_cf_body_00_hit_low`) vs `HandHolder`
+  capsule colliders/Rigidbody, or oversized hit-object proxy geometry; check
+  disabling hand item physics colliders / making hands kinematic in the salon
+  while bridging touch via raycast.
+- Thumbstick rotate currently no-ops; decide whether to add VR rig yaw rotation
+  for the salon in step 3/4.
+
+Still to verify in later steps:
+
+1. Step 3: `EstheticCameraControl` (no `Unknown kind of main camera` log, camera
+   mirrors VR head, `Sound.Listener`, `CameraDataLoad`-based initial placement
+   near the female, result ADV/return camera state).
+2. Step 4: touch/pour/oil input bridge and physical hand/collider handling (ray
+   hit vs hand physics), thumbstick rotation if added.
+3. Step 5: first-time `Tutorial.Category.Esthetic` dialog through the
+   laser/quad path; `EstheticSpriteCtrl.uiCamera`-based point/heart effects.
+   Pose/clothes/config buttons use the same confirmed-working `GUIQuad`/laser
+   path and are assumed working (out of scope for now).
+
+### Earlier baseline "still to verify" notes (superseded by step 2)
+
+- Hook timing/lazy resolution: verified in step 2 above.
+- Interpreter `CurrentScene`/lifecycle logging: verified in step 2 above.
+- Pose/clothes/config buttons: confirmed working in step 2 (config/clothes); out
+  of scope/assumed working (same laser/quad path).
 
 ## Reproduce this recon offline
 
