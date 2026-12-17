@@ -81,11 +81,17 @@ namespace KK_VR.Interpreters
 
         /// <summary>
         /// Called when the game resolves the rub quality (0 = bingo/+3, 1 = almost/+2, 2 = none/+1).
-        /// Gives the active hand 3/2/1 haptic pulses so the result is readable without the UI.
+        /// Gives the active hand 2/1/0 haptic pulses so the result is readable without the UI.
         /// </summary>
         internal static void OnPointResult(int bingo)
         {
             var points = bingo <= 0 ? 3 : bingo == 1 ? 2 : 1;
+            var pulses = bingo <= 0 ? 2 : bingo == 1 ? 1 : 0;
+            if (pulses <= 0)
+            {
+                VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points (0 haptic pulses)", bingo, points);
+                return;
+            }
             var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
             if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand))
             {
@@ -102,9 +108,9 @@ namespace KK_VR.Interpreters
                 }
                 return;
             }
-            controller.StartRumble(new HapticPattern(points));
-            VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} ({2} haptic pulses on hand {3})",
-                bingo, points, points, handIndex);
+            controller.StartRumble(new HapticPattern(pulses));
+            VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points ({2} haptic pulses on hand {3})",
+                bingo, points, pulses, handIndex);
         }
 
         private class HapticPattern : IRumbleSession
