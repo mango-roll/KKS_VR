@@ -37,6 +37,8 @@ namespace KK_VR.Interpreters
         private const float RewardStartDelay = 1.0f;
         private const float RewardPulseSpacing = 0.75f;
         private const ushort RewardMicroDuration = 3999;
+        private const int HitBodyLayer = 25;
+        private const float HandSkin = 0.002f;
 
         private static readonly bool[] _pressed = new bool[2];
         private static readonly bool[] _warnedHand = new bool[2];
@@ -54,14 +56,17 @@ namespace KK_VR.Interpreters
         private static bool _warnedOverflow;
         private static bool _warnedPointRumble;
         private static readonly IRumbleSession[] _pendingRubTicks = new IRumbleSession[2];
+        private static readonly Collider[] _bodyClampBuffer = new Collider[16];
         private static int _rewardPulsesLeft;
         private static float _nextRewardPulseAt;
         private static Controller _rewardController;
+        private static int _rewardHandIndex = -1;
 
         internal static void Reset()
         {
             _rewardPulsesLeft = 0;
             _rewardController = null;
+            _rewardHandIndex = -1;
             _nextRewardPulseAt = 0f;
             var hands = HandHolder.GetHands;
             for (int i = 0; i < 2; i++)
@@ -147,6 +152,7 @@ namespace KK_VR.Interpreters
             }
             _rewardController = controller;
             _rewardPulsesLeft = pulses;
+            _rewardHandIndex = handIndex;
             _nextRewardPulseAt = Time.unscaledTime + RewardStartDelay;
             VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points ({2} haptic pulses on hand {3} after {4:F2}s delay)",
                 bingo, points, pulses, handIndex, RewardStartDelay);
@@ -163,7 +169,13 @@ namespace KK_VR.Interpreters
             if (Time.unscaledTime < _nextRewardPulseAt) return;
             _rewardPulsesLeft--;
             _nextRewardPulseAt = Time.unscaledTime + RewardPulseSpacing;
-            _rewardController.StartRumble(new RumbleImpulse(RewardMicroDuration));
+            if (VR.Settings.Rumble)
+            {
+                // Bypass RumbleManager for reward pulses so queued tick sessions
+                // can't delay or merge them into one sustained pulse.
+                _rewardController.Input.TriggerHapticPulse(RewardMicroDuration);
+                VRLog.Info("EstheticInputHooks: reward pulse fired on hand {0} ({1} remaining)", _rewardHandIndex, _rewardPulsesLeft);
+            }
         }
 
         /// <summary>
@@ -191,6 +203,58 @@ namespace KK_VR.Interpreters
             {
                 controller.StopRumble(pending);
             }
+        }
+
+        /// <summary>
+        /// Keeps the velocity-driven hand out of the curved hit-body colliders.
+        /// First rescues a hand that is already deeply embedded (pose change/reaction)
+        /// and then projects the controller target out of the hit body so the
+        /// velocity command stops pinning the capsule inside a collider.
+        /// </summary>
+        internal static Vector3 ClampHandVelocityTarget(Rigidbody body, CapsuleCollider handCapsule, Vector3 targetPos, Quaternion targetRot)
+        {
+            var bodyPos = body.position;
+            var bodyRot = body.rotation;
+            if (DepenetrateHand(handCapsule, ref bodyPos, bodyRot, 0.004f))
+            {
+                body.position = bodyPos;
+            }
+            var clamped = targetPos;
+            DepenetrateHand(handCapsule, ref clamped, targetRot, 0f);
+            return clamped;
+        }
+
+        private static bool DepenetrateHand(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, float minPenetration)
+        {
+            var moved = false;
+            var scale = handCapsule.transform.lossyScale;
+            var maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            var radius = handCapsule.radius * maxScale;
+            var height = Mathf.Max(handCapsule.height * maxScale, radius * 2f);
+            var halfHeight = Mathf.Max(0f, height * 0.5f - radius);
+            var localCenter = Vector3.Scale(handCapsule.center, scale);
+            var hitBodyMask = 1 << HitBodyLayer;
+            for (int pass = 0; pass < 3; pass++)
+            {
+                var center = position + rotation * localCenter;
+                var count = Physics.OverlapSphereNonAlloc(center, halfHeight + radius + 0.02f, _bodyClampBuffer, hitBodyMask, QueryTriggerInteraction.Ignore);
+                var any = false;
+                for (int i = 0; i < count; i++)
+                {
+                    var other = _bodyClampBuffer[i];
+                    if (other == null) continue;
+                    if (!Physics.ComputePenetration(handCapsule, position, rotation, other, other.transform.position, other.transform.rotation, out var direction, out var distance)
+                        || distance <= minPenetration)
+                    {
+                        continue;
+                    }
+                    position += direction * (distance + HandSkin);
+                    any = true;
+                    moved = true;
+                }
+                if (!any) break;
+            }
+            return moved;
         }
 
         /// <summary>

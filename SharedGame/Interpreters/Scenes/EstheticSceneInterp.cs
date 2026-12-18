@@ -104,6 +104,7 @@ namespace KK_VR.Interpreters
             // Physical touch: hands must be dynamic bodies so they collide with the salon body.
             HandHolder.SetKinematic(false);
             HandHolder.VelocityMove = true;
+            HandHolder.ClampVelocityTarget = EstheticInputHooks.ClampHandVelocityTarget;
             _salonHandMaterial = new PhysicMaterial("SalonHand")
             {
                 dynamicFriction = 0f,
@@ -447,6 +448,7 @@ namespace KK_VR.Interpreters
             _setHandContinuous = false;
             _setHandKinematic = false;
             HandHolder.VelocityMove = false;
+            HandHolder.ClampVelocityTarget = null;
             for (int i = 0; i < 2; i++)
             {
                 if (_handFrictionColliders[i] != null)

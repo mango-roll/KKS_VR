@@ -49,6 +49,14 @@ namespace KK_VR.Holders
         /// contacts with the salon hit body are resolved by the physics solver.
         /// </summary>
         internal static bool VelocityMove { get; set; }
+
+        /// <summary>
+        /// Optional target clamp for VelocityMove. Receives the hand body, its physics
+        /// capsule and the controller target pose, and returns a target that won't
+        /// pin the hand inside a collider.
+        /// </summary>
+        internal static Func<Rigidbody, CapsuleCollider, Vector3, Quaternion, Vector3> ClampVelocityTarget { get; set; }
+
         internal static List<HandHolder> GetHands => _instances;
         private readonly int[] _itemIDs = [0, 2, 5, 7, 9, 11];
         internal static HandHolder GetHand(int index) => _instances[index];
@@ -357,14 +365,24 @@ namespace KK_VR.Holders
             {
                 if (VelocityMove)
                 {
+                    var targetRot = _controller.rotation;
                     var targetPos = _controller.TransformPoint(_activeOffsetPos);
+                    var clamp = ClampVelocityTarget;
+                    if (clamp != null)
+                    {
+                        var handCapsule = GetComponent<CapsuleCollider>();
+                        if (handCapsule != null)
+                        {
+                            targetPos = clamp(_rigidBody, handCapsule, targetPos, targetRot);
+                        }
+                    }
                     var velocity = (targetPos - _rigidBody.position) / Time.fixedDeltaTime;
                     if (velocity.sqrMagnitude > 144f)
                     {
                         velocity = velocity.normalized * 12f;
                     }
                     _rigidBody.velocity = velocity;
-                    _rigidBody.MoveRotation(_controller.rotation);
+                    _rigidBody.MoveRotation(targetRot);
                 }
                 else
                 {
