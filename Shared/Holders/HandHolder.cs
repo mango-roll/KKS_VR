@@ -58,6 +58,14 @@ namespace KK_VR.Holders
         internal static Func<Rigidbody, CapsuleCollider, Vector3, Quaternion, Vector3> ClampVelocityTarget { get; set; }
 
         internal static List<HandHolder> GetHands => _instances;
+        internal Transform ActiveVisualRoot => _activeItem != null ? _activeItem.rootPoint : null;
+        internal bool EnsureVisualActive()
+        {
+            var root = ActiveVisualRoot;
+            if (root == null || root.gameObject.activeInHierarchy) return false;
+            root.gameObject.SetActive(true);
+            return true;
+        }
         private readonly int[] _itemIDs = [0, 2, 5, 7, 9, 11];
         internal static HandHolder GetHand(int index) => _instances[index];
         internal void Init(int index)
@@ -376,13 +384,24 @@ namespace KK_VR.Holders
                             targetPos = clamp(_rigidBody, handCapsule, targetPos, targetRot);
                         }
                     }
-                    var velocity = (targetPos - _rigidBody.position) / Time.fixedDeltaTime;
-                    if (velocity.sqrMagnitude > 144f)
+                    var delta = targetPos - _rigidBody.position;
+                    if (delta.sqrMagnitude > 4f)
                     {
-                        velocity = velocity.normalized * 12f;
+                        VRLog.Info("HandHolder: snapped {0} from {1} to {2} (delta {3:F1}m)", name, _rigidBody.position, targetPos, delta.magnitude);
+                        _rigidBody.position = targetPos;
+                        _rigidBody.velocity = Vector3.zero;
+                        _rigidBody.MoveRotation(targetRot);
                     }
-                    _rigidBody.velocity = velocity;
-                    _rigidBody.MoveRotation(targetRot);
+                    else
+                    {
+                        var velocity = delta / Time.fixedDeltaTime;
+                        if (velocity.sqrMagnitude > 144f)
+                        {
+                            velocity = velocity.normalized * 12f;
+                        }
+                        _rigidBody.velocity = velocity;
+                        _rigidBody.MoveRotation(targetRot);
+                    }
                 }
                 else
                 {

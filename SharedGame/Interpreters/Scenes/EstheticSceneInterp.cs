@@ -157,6 +157,14 @@ namespace KK_VR.Interpreters
                     VRLog.Warn("EstheticScene: hand {0} has no Rigidbody", i);
                 }
             }
+            for (int i = 0; i < hands.Count && i < 2; i++)
+            {
+                var hand = hands[i];
+                if (hand != null && hand.EnsureVisualActive())
+                {
+                    VRLog.Warn("EstheticScene: hand {0} visual root was inactive, reactivated", i);
+                }
+            }
             LogHandState("start");
 
             base.OnStart();
@@ -301,7 +309,7 @@ namespace KK_VR.Interpreters
 
             LogGameplayState();
             UpdateHitBodyColliders();
-            if (!_loggedHandStateAfterStart && Time.unscaledTime - _managerReadyAt > 1f)
+            if (!_loggedHandStateAfterStart && _hitBodyFrozen && Time.unscaledTime - _managerReadyAt > 2f)
             {
                 _loggedHandStateAfterStart = true;
                 LogHandState("running");
@@ -320,7 +328,8 @@ namespace KK_VR.Interpreters
                     continue;
                 }
                 var rb = hand.GetComponent<Rigidbody>();
-                var renderers = hand.GetComponentsInChildren<Renderer>(true);
+                var visualRoot = hand.ActiveVisualRoot;
+                var renderers = visualRoot != null ? visualRoot.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
                 int enabled = 0, active = 0;
                 Renderer sample = null;
                 foreach (var r in renderers)
@@ -333,10 +342,12 @@ namespace KK_VR.Interpreters
                         if (sample == null && r.enabled) sample = r;
                     }
                 }
-                VRLog.Info("EstheticScene: hand {0} {1}: pos = {2}, rot = {3}, rbPos = {4}, velocity = {5}, renderers = {6} (enabled = {7}, active = {8}), renderPos = {9}",
+                VRLog.Info("EstheticScene: hand {0} {1}: pos = {2}, rot = {3}, rbPos = {4}, velocity = {5}, visual = {6} (active = {7}), renderers = {8} (enabled = {9}, active = {10}), renderPos = {11}",
                     i, phase, hand.transform.position, hand.transform.eulerAngles,
                     rb != null ? rb.position.ToString() : "null",
                     rb != null ? rb.velocity.ToString() : "null",
+                    visualRoot != null ? visualRoot.name : "null",
+                    visualRoot != null && visualRoot.gameObject.activeInHierarchy,
                     renderers.Length, enabled, active,
                     sample != null ? sample.bounds.center.ToString() : "none");
             }
