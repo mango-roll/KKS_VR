@@ -217,17 +217,17 @@ namespace KK_VR.Interpreters
         /// Clamps the kinematic hand target out of the curved salon hit-body colliders
         /// so the hand slides over the frozen hit body without penetrating it.
         /// </summary>
-        internal static Vector3 ClampHandTarget(CapsuleCollider handCapsule, Vector3 targetPos, Quaternion targetRot)
+        internal static Vector3 ClampHandTarget(Collider clampShape, Vector3 targetPos, Quaternion targetRot)
         {
             var clamped = targetPos;
-            if (ClampCapsuleOutOfHitBody(handCapsule, ref clamped, targetRot, out var collider, out var penetration))
+            if (ClampShapeOutOfHitBody(clampShape, ref clamped, targetRot, out var collider, out var penetration))
             {
                 if (!IsFinite(clamped))
                 {
-                    WarnClampNonFinite(handCapsule.gameObject.name, clamped);
+                    WarnClampNonFinite(clampShape.gameObject.name, clamped);
                     return targetPos;
                 }
-                LogTargetClamp(handCapsule.gameObject.name, targetPos, clamped, collider, penetration);
+                LogTargetClamp(clampShape.gameObject.name, targetPos, clamped, collider, penetration);
             }
             return clamped;
         }
@@ -272,22 +272,47 @@ namespace KK_VR.Interpreters
                 && !float.IsInfinity(value.x) && !float.IsInfinity(value.y) && !float.IsInfinity(value.z);
         }
 
-        private static bool ClampCapsuleOutOfHitBody(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, out Collider hitCollider, out float maxShift)
+        private static bool ClampShapeOutOfHitBody(Collider clampShape, ref Vector3 position, Quaternion rotation, out Collider hitCollider, out float maxShift)
         {
             hitCollider = null;
             maxShift = 0f;
             var moved = false;
-            var scale = handCapsule.transform.lossyScale;
-            var maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-            var radius = handCapsule.radius * maxScale;
-            var height = Mathf.Max(handCapsule.height * maxScale, radius * 2f);
-            var halfHeight = Mathf.Max(0f, height * 0.5f - radius);
-            var localCenter = Vector3.Scale(handCapsule.center, scale);
+            var scale = clampShape.transform.lossyScale;
+            var absScale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+            Vector3 localCenter;
+            float queryRadius;
+            if (clampShape is BoxCollider box)
+            {
+                localCenter = Vector3.Scale(box.center, scale);
+                var half = Vector3.Scale(box.size * 0.5f, absScale);
+                queryRadius = half.magnitude;
+                if (queryRadius < 0.05f) queryRadius = 0.05f;
+            }
+            else if (clampShape is CapsuleCollider capsule)
+            {
+                var maxScale = Mathf.Max(absScale.x, Mathf.Max(absScale.y, absScale.z));
+                var radius = capsule.radius * maxScale;
+                var height = Mathf.Max(capsule.height * maxScale, radius * 2f);
+                var halfHeight = Mathf.Max(0f, height * 0.5f - radius);
+                localCenter = Vector3.Scale(capsule.center, scale);
+                queryRadius = halfHeight + radius;
+            }
+            else if (clampShape is SphereCollider sphere)
+            {
+                var maxScale = Mathf.Max(absScale.x, Mathf.Max(absScale.y, absScale.z));
+                localCenter = Vector3.Scale(sphere.center, scale);
+                queryRadius = sphere.radius * maxScale;
+            }
+            else
+            {
+                localCenter = Vector3.zero;
+                queryRadius = 0.1f;
+            }
             var hitBodyMask = 1 << HitBodyLayer;
-            for (int pass = 0; pass < 3; pass++)
+            for (int pass = 0; pass < 4; pass++)
             {
                 var center = position + rotation * localCenter;
-                var count = Physics.OverlapSphereNonAlloc(center, halfHeight + radius + 0.02f, _bodyClampBuffer, hitBodyMask, QueryTriggerInteraction.Ignore);
+                var count = Physics.OverlapSphereNonAlloc(center, queryRadius + 0.02f, _bodyClampBuffer, hitBodyMask, QueryTriggerInteraction.Ignore);
                 var any = false;
                 for (int i = 0; i < count; i++)
                 {
@@ -295,7 +320,7 @@ namespace KK_VR.Interpreters
                     if (other == null) continue;
                     var tag = other.tag;
                     if (tag == null || tag.IndexOf("esthetic/", StringComparison.Ordinal) < 0) continue;
-                    if (!Physics.ComputePenetration(handCapsule, position, rotation, other, other.transform.position, other.transform.rotation, out var direction, out var distance)
+                    if (!Physics.ComputePenetration(clampShape, position, rotation, other, other.transform.position, other.transform.rotation, out var direction, out var distance)
                         || distance <= 0f)
                     {
                         continue;

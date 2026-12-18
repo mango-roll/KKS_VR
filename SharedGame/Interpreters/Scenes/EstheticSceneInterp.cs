@@ -1,5 +1,6 @@
 #if KKS
 using Esthetic;
+using HarmonyLib;
 using KK_VR.Holders;
 using Manager;
 using System.Collections.Generic;
@@ -42,7 +43,10 @@ namespace KK_VR.Interpreters
         private bool _warnedSpriteCtrl;
         private bool _resultAdvActive;
         private readonly bool[] _oldHandKinematic = new bool[2];
+        private readonly BoxCollider[] _salonClampColliders = new BoxCollider[2];
         private bool _setHandKinematic;
+        private UnityEngine.Camera _originalSpriteUiCamera;
+        private bool _swappedSpriteUiCamera;
         private bool _hitBodyFrozen;
         private bool _warnedHitBody;
         private float _hitBodyUnfreezeAt = -1f;
@@ -96,7 +100,17 @@ namespace KK_VR.Interpreters
             {
                 var hand = hands[i];
                 if (hand == null) continue;
-                hand.SetMoveTargetClamp(EstheticInputHooks.ClampHandTarget);
+                // The hand's physical capsule covers only the wrist (~2.5 cm radius);
+                // the visible p_hand mesh extends ~16x6x12 cm from the hand root.
+                // Clamp a trigger box matching the visible mesh (mirrored for the
+                // right hand) so the rendered hand can't pass through the hit body.
+                var probe = hand.gameObject.AddComponent<BoxCollider>();
+                probe.isTrigger = true;
+                var mirror = i == 0 ? -1f : 1f;
+                probe.center = new Vector3(mirror * 0.05f, -0.008f, 0.015f);
+                probe.size = new Vector3(0.18f, 0.07f, 0.14f);
+                _salonClampColliders[i] = probe;
+                hand.SetMoveTargetClamp(EstheticInputHooks.ClampHandTarget, probe);
                 var rb = hand.GetComponent<Rigidbody>();
                 var colliders = hand.GetComponentsInChildren<Collider>(true);
                 int enabled = 0, triggers = 0;
@@ -105,8 +119,8 @@ namespace KK_VR.Interpreters
                     if (c.enabled) enabled++;
                     if (c.isTrigger) triggers++;
                 }
-                VRLog.Info("EstheticScene: hand {0} kinematic = {1}, layer = {2}, colliders = {3} (enabled = {4}, triggers = {5}), clamp = kinematic",
-                    i, rb != null && rb.isKinematic, hand.gameObject.layer, colliders.Length, enabled, triggers);
+                VRLog.Info("EstheticScene: hand {0} kinematic = {1}, layer = {2}, colliders = {3} (enabled = {4}, triggers = {5}), clamp = kinematic box ({6}, size {7})",
+                    i, rb != null && rb.isKinematic, hand.gameObject.layer, colliders.Length, enabled, triggers, probe.center, probe.size);
                 if (hand.EnsureVisualActive())
                 {
                     VRLog.Warn("EstheticScene: hand {0} visual root was inactive, reactivated", i);
@@ -125,12 +139,55 @@ namespace KK_VR.Interpreters
             LogHandState("end");
             RestoreHandPhysics();
             EstheticInputHooks.Reset();
+            RestoreSpriteUiCamera();
             _manager = null;
             _proc = null;
             _camera = null;
             _spriteCtrl = null;
             _hitBodyFrozen = false;
             _hitBodyUnfreezeAt = -1f;
+        }
+
+        /// <summary>
+        /// EstheticSpriteCtrl places the point popup and heart particles by
+        /// projecting through its serialized UI camera. VRGUI reassigns both
+        /// captured canvases to VRGIN_GUICamera, so keep the placement camera
+        /// in sync with the canvas worldCamera.
+        /// </summary>
+        private void ApplyVrSpriteUiCamera()
+        {
+            if (_swappedSpriteUiCamera || _spriteCtrl == null) return;
+            var guiCameraObject = GameObject.Find("VRGIN_GUICamera");
+            var guiCamera = guiCameraObject != null ? guiCameraObject.GetComponent<UnityEngine.Camera>() : null;
+            if (guiCamera == null)
+            {
+                VRLog.Warn("EstheticScene: VRGIN_GUICamera not found, point/heart effects may be misplaced");
+                return;
+            }
+            var field = AccessTools.Field(typeof(EstheticSpriteCtrl), "uiCamera");
+            if (field == null)
+            {
+                VRLog.Warn("EstheticScene: EstheticSpriteCtrl.uiCamera field not found");
+                return;
+            }
+            _originalSpriteUiCamera = field.GetValue(_spriteCtrl) as UnityEngine.Camera;
+            field.SetValue(_spriteCtrl, guiCamera);
+            _swappedSpriteUiCamera = true;
+            VRLog.Info("EstheticScene: SpriteCtrl.uiCamera {0} -> VRGIN_GUICamera",
+                _originalSpriteUiCamera != null ? _originalSpriteUiCamera.name : "null");
+        }
+
+        private void RestoreSpriteUiCamera()
+        {
+            if (!_swappedSpriteUiCamera) return;
+            _swappedSpriteUiCamera = false;
+            if (_spriteCtrl == null) return;
+            var field = AccessTools.Field(typeof(EstheticSpriteCtrl), "uiCamera");
+            if (field != null)
+            {
+                field.SetValue(_spriteCtrl, _originalSpriteUiCamera);
+            }
+            _originalSpriteUiCamera = null;
         }
 
         internal override void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
@@ -223,6 +280,7 @@ namespace KK_VR.Interpreters
                 if (_spriteCtrl != null)
                 {
                     VRLog.Info("EstheticScene: sprite ctrl ready");
+                    ApplyVrSpriteUiCamera();
                 }
                 else if (Time.unscaledTime - _managerReadyAt > ExpectedWait)
                 {
@@ -360,6 +418,12 @@ namespace KK_VR.Interpreters
                 var hand = hands[i];
                 if (hand == null) continue;
                 hand.SetMoveTargetClamp(null);
+                var probe = _salonClampColliders[i];
+                _salonClampColliders[i] = null;
+                if (probe != null)
+                {
+                    UnityEngine.Object.Destroy(probe);
+                }
                 var rb = hand.GetComponent<Rigidbody>();
                 if (rb == null) continue;
                 rb.velocity = Vector3.zero;
@@ -449,6 +513,7 @@ namespace KK_VR.Interpreters
             _unloadedAt = Time.unscaledTime;
             RestoreHandPhysics();
             EstheticInputHooks.Reset();
+            RestoreSpriteUiCamera();
             _manager = null;
             _proc = null;
             _camera = null;

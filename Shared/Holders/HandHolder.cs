@@ -48,11 +48,13 @@ namespace KK_VR.Holders
         /// Optional per-hand target clamp used by the kinematic controller-follow
         /// in FixedUpdate. Returns a collision-free target position.
         /// </summary>
-        private Func<CapsuleCollider, Vector3, Quaternion, Vector3> _moveTargetClamp;
+        private Func<Collider, Vector3, Quaternion, Vector3> _moveTargetClamp;
+        private Collider _moveTargetClampShape;
 
-        internal void SetMoveTargetClamp(Func<CapsuleCollider, Vector3, Quaternion, Vector3> clamp)
+        internal void SetMoveTargetClamp(Func<Collider, Vector3, Quaternion, Vector3> clamp, Collider shape = null)
         {
             _moveTargetClamp = clamp;
+            _moveTargetClampShape = shape;
         }
 
         internal static List<HandHolder> GetHands => _instances;
@@ -374,10 +376,10 @@ namespace KK_VR.Holders
                 var clamp = _moveTargetClamp;
                 if (clamp != null)
                 {
-                    var handCapsule = GetComponent<CapsuleCollider>();
-                    if (handCapsule != null)
+                    var clampShape = _moveTargetClampShape != null ? _moveTargetClampShape : GetComponent<CapsuleCollider>();
+                    if (clampShape != null)
                     {
-                        targetPos = clamp(handCapsule, targetPos, targetRot);
+                        targetPos = clamp(clampShape, targetPos, targetRot);
                     }
                 }
                 _rigidBody.MoveRotation(targetRot);
