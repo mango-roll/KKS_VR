@@ -73,6 +73,7 @@ namespace KK_VR.Interpreters
         private int _lastGaugeBucket = -1;
         private bool _wasOiling;
         private float _oilingStartedAt;
+        private bool _loggedHandStateAfterStart;
 
         internal EstheticSceneInterp(MonoBehaviour behaviour)
         {
@@ -156,6 +157,7 @@ namespace KK_VR.Interpreters
                     VRLog.Warn("EstheticScene: hand {0} has no Rigidbody", i);
                 }
             }
+            LogHandState("start");
 
             base.OnStart();
         }
@@ -165,6 +167,7 @@ namespace KK_VR.Interpreters
             VRLog.Info("EstheticScene: end (current = {0}, procUnloaded = {1}, resultAdvActive = {2}, scenes = {3})",
                 KoikGameInterp.CurrentScene, _procUnloaded, _resultAdvActive,
                 string.Join(",", Manager.Scene.NowSceneNames));
+            LogHandState("end");
             RestoreHandPhysics();
             EstheticInputHooks.Reset();
             _manager = null;
@@ -298,6 +301,45 @@ namespace KK_VR.Interpreters
 
             LogGameplayState();
             UpdateHitBodyColliders();
+            if (!_loggedHandStateAfterStart && Time.unscaledTime - _managerReadyAt > 1f)
+            {
+                _loggedHandStateAfterStart = true;
+                LogHandState("running");
+            }
+        }
+
+        private void LogHandState(string phase)
+        {
+            var hands = HandHolder.GetHands;
+            for (int i = 0; i < hands.Count && i < 2; i++)
+            {
+                var hand = hands[i];
+                if (hand == null)
+                {
+                    VRLog.Warn("EstheticScene: hand {0} {1}: null", i, phase);
+                    continue;
+                }
+                var rb = hand.GetComponent<Rigidbody>();
+                var renderers = hand.GetComponentsInChildren<Renderer>(true);
+                int enabled = 0, active = 0;
+                Renderer sample = null;
+                foreach (var r in renderers)
+                {
+                    if (r == null) continue;
+                    if (r.enabled) enabled++;
+                    if (r.gameObject.activeInHierarchy)
+                    {
+                        active++;
+                        if (sample == null && r.enabled) sample = r;
+                    }
+                }
+                VRLog.Info("EstheticScene: hand {0} {1}: pos = {2}, rot = {3}, rbPos = {4}, velocity = {5}, renderers = {6} (enabled = {7}, active = {8}), renderPos = {9}",
+                    i, phase, hand.transform.position, hand.transform.eulerAngles,
+                    rb != null ? rb.position.ToString() : "null",
+                    rb != null ? rb.velocity.ToString() : "null",
+                    renderers.Length, enabled, active,
+                    sample != null ? sample.bounds.center.ToString() : "none");
+            }
         }
 
         private void UpdateHitBodyColliders()

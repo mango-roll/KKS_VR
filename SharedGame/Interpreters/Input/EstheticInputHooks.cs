@@ -61,6 +61,9 @@ namespace KK_VR.Interpreters
         private static float _nextRewardPulseAt;
         private static Controller _rewardController;
         private static int _rewardHandIndex = -1;
+        private static readonly bool[] _loggedTargetClamp = new bool[2];
+        private static readonly float[] _nextTargetClampLog = new float[2];
+        private static bool _warnedClampNonFinite;
 
         internal static void Reset()
         {
@@ -68,6 +71,11 @@ namespace KK_VR.Interpreters
             _rewardController = null;
             _rewardHandIndex = -1;
             _nextRewardPulseAt = 0f;
+            _loggedTargetClamp[0] = false;
+            _loggedTargetClamp[1] = false;
+            _nextTargetClampLog[0] = 0f;
+            _nextTargetClampLog[1] = 0f;
+            _warnedClampNonFinite = false;
             var hands = HandHolder.GetHands;
             for (int i = 0; i < 2; i++)
             {
@@ -215,17 +223,75 @@ namespace KK_VR.Interpreters
         {
             var bodyPos = body.position;
             var bodyRot = body.rotation;
-            if (DepenetrateHand(handCapsule, ref bodyPos, bodyRot, 0.004f))
+            if (DepenetrateHand(handCapsule, ref bodyPos, bodyRot, 0.004f, out var rescueCollider, out var rescueShift))
             {
+                if (!IsFinite(bodyPos))
+                {
+                    WarnClampNonFinite(body.name, "rescue", bodyPos);
+                    return targetPos;
+                }
+                VRLog.Warn("EstheticInputHooks: hand {0} rescued from {1} (tag = {2}) by {3:F3}m: body {4} -> {5}",
+                    body.name, rescueCollider != null ? rescueCollider.name : "null",
+                    rescueCollider != null ? rescueCollider.tag : "null", rescueShift, body.position, bodyPos);
                 body.position = bodyPos;
             }
             var clamped = targetPos;
-            DepenetrateHand(handCapsule, ref clamped, targetRot, 0f);
+            if (DepenetrateHand(handCapsule, ref clamped, targetRot, 0f, out var clampCollider, out var clampShift))
+            {
+                if (!IsFinite(clamped))
+                {
+                    WarnClampNonFinite(body.name, "target", clamped);
+                    return targetPos;
+                }
+                LogTargetClamp(body, targetPos, clamped, clampCollider, clampShift);
+            }
             return clamped;
         }
 
-        private static bool DepenetrateHand(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, float minPenetration)
+        private static void LogTargetClamp(Rigidbody body, Vector3 from, Vector3 to, Collider collider, float shift)
         {
+            var handIndex = body.name == "handL" ? 0 : 1;
+            var now = Time.unscaledTime;
+            if (_loggedTargetClamp[handIndex] && now < _nextTargetClampLog[handIndex])
+            {
+                return;
+            }
+            _loggedTargetClamp[handIndex] = true;
+            var total = (to - from).magnitude;
+            _nextTargetClampLog[handIndex] = now + (total > 0.25f ? 0.5f : 5f);
+            var message = "EstheticInputHooks: hand {0} target clamped by {1:F3}m against {2} (tag = {3}, penetration = {4:F3}m): {5} -> {6}";
+            var args = new object[]
+            {
+                body.name, total, collider != null ? collider.name : "null",
+                collider != null ? collider.tag : "null", shift, from, to
+            };
+            if (total > 0.25f)
+            {
+                VRLog.Warn(message, args);
+            }
+            else
+            {
+                VRLog.Info(message, args);
+            }
+        }
+
+        private static void WarnClampNonFinite(string handName, string phase, Vector3 value)
+        {
+            if (_warnedClampNonFinite) return;
+            _warnedClampNonFinite = true;
+            VRLog.Warn("EstheticInputHooks: hand {0} {1} clamp produced non-finite vector {2}, ignoring clamp", handName, phase, value);
+        }
+
+        private static bool IsFinite(Vector3 value)
+        {
+            return !float.IsNaN(value.x) && !float.IsNaN(value.y) && !float.IsNaN(value.z)
+                && !float.IsInfinity(value.x) && !float.IsInfinity(value.y) && !float.IsInfinity(value.z);
+        }
+
+        private static bool DepenetrateHand(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, float minPenetration, out Collider hitCollider, out float maxShift)
+        {
+            hitCollider = null;
+            maxShift = 0f;
             var moved = false;
             var scale = handCapsule.transform.lossyScale;
             var maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
@@ -251,6 +317,11 @@ namespace KK_VR.Interpreters
                         continue;
                     }
                     position += direction * (distance + HandSkin);
+                    if (distance > maxShift)
+                    {
+                        maxShift = distance;
+                        hitCollider = other;
+                    }
                     any = true;
                     moved = true;
                 }
