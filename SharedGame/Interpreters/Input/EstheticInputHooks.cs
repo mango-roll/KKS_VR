@@ -63,6 +63,7 @@ namespace KK_VR.Interpreters
         private static int _rewardHandIndex = -1;
         private static readonly bool[] _loggedTargetClamp = new bool[2];
         private static readonly float[] _nextTargetClampLog = new float[2];
+        private static readonly bool[] _loggedNonSalonOverlap = new bool[2];
         private static bool _warnedClampNonFinite;
 
         internal static void Reset()
@@ -75,6 +76,8 @@ namespace KK_VR.Interpreters
             _loggedTargetClamp[1] = false;
             _nextTargetClampLog[0] = 0f;
             _nextTargetClampLog[1] = 0f;
+            _loggedNonSalonOverlap[0] = false;
+            _loggedNonSalonOverlap[1] = false;
             _warnedClampNonFinite = false;
             var hands = HandHolder.GetHands;
             for (int i = 0; i < 2; i++)
@@ -221,6 +224,13 @@ namespace KK_VR.Interpreters
         /// </summary>
         internal static Vector3 ClampHandVelocityTarget(Rigidbody body, CapsuleCollider handCapsule, Vector3 targetPos, Quaternion targetRot)
         {
+            var handIndex = body.name == "handL" ? 0 : 1;
+            if (!_loggedNonSalonOverlap[handIndex])
+            {
+                _loggedNonSalonOverlap[handIndex] = true;
+                LogNonSalonHitBodyOverlaps(body.name, "body", handCapsule, body.position, body.rotation);
+                LogNonSalonHitBodyOverlaps(body.name, "target", handCapsule, targetPos, targetRot);
+            }
             var bodyPos = body.position;
             var bodyRot = body.rotation;
             if (DepenetrateHand(handCapsule, ref bodyPos, bodyRot, 0.004f, out var rescueCollider, out var rescueShift))
@@ -286,6 +296,40 @@ namespace KK_VR.Interpreters
         {
             return !float.IsNaN(value.x) && !float.IsNaN(value.y) && !float.IsNaN(value.z)
                 && !float.IsInfinity(value.x) && !float.IsInfinity(value.y) && !float.IsInfinity(value.z);
+        }
+
+        /// <summary>
+        /// One-shot diagnostic: reports layer-25 colliders overlapping the hand that
+        /// don't carry the salon esthetic/ tag, with their penetration depth. Confirms
+        /// whether the pre-filter clamp would have pushed the hand here.
+        /// </summary>
+        private static void LogNonSalonHitBodyOverlaps(string handName, string phase, CapsuleCollider handCapsule, Vector3 position, Quaternion rotation)
+        {
+            var scale = handCapsule.transform.lossyScale;
+            var maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            var radius = handCapsule.radius * maxScale;
+            var height = Mathf.Max(handCapsule.height * maxScale, radius * 2f);
+            var halfHeight = Mathf.Max(0f, height * 0.5f - radius);
+            var center = position + rotation * Vector3.Scale(handCapsule.center, scale);
+            var count = Physics.OverlapSphereNonAlloc(center, halfHeight + radius + 0.02f, _bodyClampBuffer, 1 << HitBodyLayer, QueryTriggerInteraction.Ignore);
+            var nonSalon = 0;
+            var details = "";
+            for (int i = 0; i < count; i++)
+            {
+                var other = _bodyClampBuffer[i];
+                if (other == null) continue;
+                var tag = other.tag;
+                if (tag != null && tag.IndexOf("esthetic/", StringComparison.Ordinal) >= 0) continue;
+                nonSalon++;
+                var penetration = 0f;
+                if (Physics.ComputePenetration(handCapsule, position, rotation, other, other.transform.position, other.transform.rotation, out _, out var distance))
+                {
+                    penetration = distance;
+                }
+                details += string.Format(" [{0} tag={1} penetration={2:F3}m]", other.name, tag, penetration);
+            }
+            VRLog.Info("EstheticInputHooks: hand {0} {1}: layer-25 overlaps = {2}, non-esthetic = {3}{4}",
+                handName, phase, count, nonSalon, details);
         }
 
         private static bool DepenetrateHand(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, float minPenetration, out Collider hitCollider, out float maxShift)
