@@ -7,12 +7,12 @@ using static VRGIN.Controls.Controller;
 namespace KK_VR.Interpreters
 {
     /// <summary>
-    /// Controller input for the KKS salon/esthetic scene.
-    /// Trigger state is forwarded to EstheticInputHooks (consumed so it doesn't
+    /// Controller input for the KKS salon scene.
+    /// Trigger state is forwarded to SalonInputHooks (consumed so it doesn't
     /// fall through to GripMove); touchpad Left/Right rotates the VR rig around
     /// the head.
     /// </summary>
-    internal class EstheticSceneInput : SceneInput
+    internal class SalonSceneInput : SceneInput
     {
         private float _continuousRotation;
 
@@ -23,14 +23,14 @@ namespace KK_VR.Interpreters
             _pressedButtons[0, 2] = false;
             _pressedButtons[1, 2] = false;
             _continuousRotation = 0f;
-            EstheticInputHooks.Reset();
+            SalonInputHooks.Reset();
             base.OnDisable();
         }
 
         internal override void HandleInput()
         {
             base.HandleInput();
-            EstheticInputHooks.Tick();
+            SalonInputHooks.Tick();
             SyncTriggerState();
             if (_continuousRotation != 0f)
             {
@@ -42,7 +42,7 @@ namespace KK_VR.Interpreters
         {
             for (int i = 0; i < 2; i++)
             {
-                if (_pressedButtons[i, 0] && !EstheticInputHooks.IsTriggerHeld(i))
+                if (_pressedButtons[i, 0] && !SalonInputHooks.IsTriggerHeld(i))
                 {
                     // Release was consumed by the menu laser path, or the hand vanished.
                     _pressedButtons[i, 0] = false;
@@ -79,7 +79,7 @@ namespace KK_VR.Interpreters
         protected override bool OnTrigger(int index, bool press)
         {
             _pressedButtons[index, 0] = press;
-            EstheticInputHooks.OnTrigger(index, press);
+            SalonInputHooks.OnTrigger(index, press);
             return true;
         }
 

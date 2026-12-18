@@ -12,7 +12,7 @@ using VRGIN.Helpers;
 namespace KK_VR.Interpreters
 {
     /// <summary>
-    /// Bridges VR controller/hand state into the KKS esthetic scene's mouse-based
+    /// Bridges VR controller/hand state into the KKS salon scene's mouse-based
     /// gameplay.
     ///
     /// The game queries a screen-space mouse cursor (GetOnMouseCollider) and reads
@@ -20,10 +20,10 @@ namespace KK_VR.Interpreters
     /// In VR the hand is physical: its capsule overlaps the female's hit body
     /// colliders and the contact itself selects the body sextant (ColliderKind)
     /// and provides the hit point. Trigger clicks/holds are latched from
-    /// EstheticSceneInput and hand movement while rubbing supplies synthetic
+    /// SalonSceneInput and hand movement while rubbing supplies synthetic
     /// Mouse X/Y magnitude.
     /// </summary>
-    internal static class EstheticInputHooks
+    internal static class SalonInputHooks
     {
         private const float ContactMargin = 0.02f;
         private const int DownEdgeGraceFrames = 1;
@@ -116,7 +116,7 @@ namespace KK_VR.Interpreters
                 // Drop any rub tick still queued so it doesn't blur the reward pattern.
                 CancelPendingRubTick(handIndex, controller);
             }
-            if (!isAddPoint || !GameSettings.EstheticRewardHaptics.Value || !hasHand || controller == null)
+            if (!isAddPoint || !GameSettings.SalonRewardHaptics.Value || !hasHand || controller == null)
             {
                 return;
             }
@@ -150,7 +150,7 @@ namespace KK_VR.Interpreters
         /// </summary>
         internal static void PulseRubTick()
         {
-            if (!GameSettings.EstheticRubTickHaptics.Value) return;
+            if (!GameSettings.SalonRubTickHaptics.Value) return;
             var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
             if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand)) return;
             var controller = hand.Controller;
@@ -246,7 +246,7 @@ namespace KK_VR.Interpreters
         }
 
         /// <summary>
-        /// Called every frame from EstheticSceneInput.HandleInput.
+        /// Called every frame from SalonSceneInput.HandleInput.
         /// </summary>
         internal static void Tick()
         {
@@ -269,7 +269,7 @@ namespace KK_VR.Interpreters
                 _lastHandPos[i] = pos;
                 _hasLastHandPos[i] = true;
             }
-            _mouseX = moved * GameSettings.EstheticRubbingScale.Value;
+            _mouseX = moved * GameSettings.SalonRubbingScale.Value;
             _mouseY = 0f;
         }
 

@@ -7,14 +7,14 @@ using UnityEngine;
 namespace KK_VR.Interpreters
 {
     /// <summary>
-    /// Interpreter for the KKS salon/esthetic scene.
-    /// The additive "EstheticScene" scene only carries the EstheticScene script.
-    /// EstheticManager, EstheticProc, the camera and the UI live in the separate
-    /// "EstheticProc" additive scene, which loads after EstheticScene.Awake and is
-    /// unloaded again before the result ADV. References are resolved lazily and
-    /// must tolerate being absent (not loaded yet or already destroyed).
+    /// Interpreter for the KKS salon scene.
+    /// The game's additive "EstheticScene" scene only carries the EstheticScene
+    /// script. EstheticManager, EstheticProc, the camera and the UI live in the
+    /// separate "EstheticProc" additive scene, which loads after EstheticScene.Awake
+    /// and is unloaded again before the result ADV. References are resolved lazily
+    /// and must tolerate being absent (not loaded yet or already destroyed).
     /// </summary>
-    internal class EstheticSceneInterp : SceneInterpreter
+    internal class SalonSceneInterp : SceneInterpreter
     {
         private EstheticManager _manager;
         private bool _managerLoaded;
@@ -28,7 +28,7 @@ namespace KK_VR.Interpreters
         private float _lastFeedbackGauge;
         private float _nextRubHapticAt;
 
-        internal EstheticSceneInterp(MonoBehaviour behaviour)
+        internal SalonSceneInterp(MonoBehaviour behaviour)
         {
         }
 
@@ -61,7 +61,7 @@ namespace KK_VR.Interpreters
                 probe.center = new Vector3(mirror * 0.05f, -0.008f, 0.015f);
                 probe.size = new Vector3(0.18f, 0.07f, 0.14f);
                 _salonClampColliders[i] = probe;
-                hand.SetMoveTargetClamp(EstheticInputHooks.ClampHandTarget, probe);
+                hand.SetMoveTargetClamp(SalonInputHooks.ClampHandTarget, probe);
                 hand.EnsureVisualActive();
             }
 
@@ -71,7 +71,7 @@ namespace KK_VR.Interpreters
         internal override void OnDisable()
         {
             RestoreHandPhysics();
-            EstheticInputHooks.Reset();
+            SalonInputHooks.Reset();
             _manager = null;
             _hitBodyFrozen = false;
             _hitBodyUnfreezeAt = -1f;
@@ -110,7 +110,7 @@ namespace KK_VR.Interpreters
                 && Time.unscaledTime >= _nextRubHapticAt)
             {
                 _nextRubHapticAt = Time.unscaledTime + 0.12f;
-                EstheticInputHooks.PulseRubTick();
+                SalonInputHooks.PulseRubTick();
             }
             _lastFeedbackGauge = gauge;
         }
@@ -193,7 +193,7 @@ namespace KK_VR.Interpreters
             _managerLoaded = false;
             _procUnloaded = true;
             RestoreHandPhysics();
-            EstheticInputHooks.Reset();
+            SalonInputHooks.Reset();
             _manager = null;
             _hitBodyFrozen = false;
             _hitBodyUnfreezeAt = -1f;

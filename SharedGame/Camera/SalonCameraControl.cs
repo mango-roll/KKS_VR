@@ -7,7 +7,7 @@ using VRGIN.Core;
 namespace KK_VR.Camera
 {
     /// <summary>
-    /// Takes over the KKS salon/esthetic camera (the "Camera" object with an
+    /// Takes over the KKS salon camera (the "Camera" object with the game's
     /// EstheticCamera component, tagged MainCamera).
     ///
     /// EstheticCamera runs its own mouse/touch/keyboard controller in LateUpdate
@@ -21,7 +21,7 @@ namespace KK_VR.Camera
     /// Initial placement uses the pose applied by EstheticCamera.CameraDataLoad
     /// (called from EstheticProc.Init), not the scene-load prefab pose.
     /// </summary>
-    internal class EstheticCameraControl : ProtectedBehaviour
+    internal class SalonCameraControl : ProtectedBehaviour
     {
         private EstheticCamera _camera;
 
@@ -69,14 +69,14 @@ namespace KK_VR.Camera
     }
 
     [HarmonyPatch]
-    internal class EstheticCameraPatches
+    internal class SalonCameraPatches
     {
         [HarmonyPostfix]
         [HarmonyPatch(typeof(EstheticCamera), nameof(EstheticCamera.CameraDataLoad))]
         private static void CameraDataLoadPostfix(EstheticCamera __instance, bool __result)
         {
             if (!__result || __instance == null) return;
-            EstheticCameraControl.PlaceOnCameraDataLoad(__instance);
+            SalonCameraControl.PlaceOnCameraDataLoad(__instance);
         }
 
         /// <summary>
@@ -84,7 +84,7 @@ namespace KK_VR.Camera
         /// receives trigger callbacks while disabled. When a collider in that list gets
         /// destroyed, its Find(x => x.name == ...) throws every physics frame. The list is
         /// only used by LateUpdate/VanishProc, which don't run while the component is
-        /// disabled by EstheticCameraControl, so skip the bookkeeping then.
+        /// disabled by SalonCameraControl, so skip the bookkeeping then.
         /// </summary>
         [HarmonyPrefix]
         [HarmonyPatch(typeof(EstheticCamera), "OnTriggerEnter")]

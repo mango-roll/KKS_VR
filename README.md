@@ -207,13 +207,13 @@ Available in **Roaming Scene**.
 * **DirectionDown** to crouch or stand up.
 * **Horizontal direction** to turn.
 
-### Esthetic (Salon) Scene
+### Salon Scene
 Available in **Koikatsu Sunshine main game**.
 * **Trigger** while touching the female in the oil drip stage to pour oil on the touched area.
 * **Trigger** held while rubbing the hand over the same area to fill the gauge.
 * **DirectionHorizontal** (touchpad left/right) to rotate the view around you. Uses *Rotation angle* and *Continuous rotation* settings.
 * **GripMove** and the hand-held menu screen / laser pointer work as usual; use the laser to click the game's on-screen buttons (objects, clothes, config, exit).
-* Result feedback: reward sound and 3/2/1 haptic pulses match the +3/+2/+1 point rating (after a short delay). *Rub tick haptics*, *reward haptics* and *Rubbing scale* are available under `8. Esthetic` in the config.
+* Result feedback: reward sound and 3/2/1 haptic pulses match the +3/+2/+1 point rating (after a short delay). *Rub tick haptics*, *reward haptics* and *Rubbing scale* are available under `8. Salon` in the config.
 
 Known limitations:
 * Continuing to push the controller through the body can force the hand through the surface; normal contact stops at the skin.

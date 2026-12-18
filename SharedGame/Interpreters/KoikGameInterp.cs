@@ -25,7 +25,7 @@ namespace KK_VR.Interpreters
             TalkScene,
             HScene,
 #if KKS
-            EstheticScene,
+            SalonScene,
 #endif
             //NightMenuScene,
             //CustomScene
@@ -240,7 +240,7 @@ namespace KK_VR.Interpreters
                 SceneType.HScene => new HSceneInput((HSceneInterp)SceneInterpreter),
                 SceneType.TalkScene => new TalkSceneInput((TalkSceneInterp)SceneInterpreter),
 #if KKS
-                SceneType.EstheticScene => new EstheticSceneInput(),
+                SceneType.SalonScene => new SalonSceneInput(),
 #endif
                 _ => new SceneInput(),
             };
@@ -323,7 +323,7 @@ namespace KK_VR.Interpreters
                 SceneType.HScene => new HSceneInterp(behaviour),
                 SceneType.TalkScene => new TalkSceneInterp(behaviour),
 #if KKS
-                SceneType.EstheticScene => new EstheticSceneInterp(behaviour),
+                SceneType.SalonScene => new SalonSceneInterp(behaviour),
 #endif
                 _ => new OtherSceneInterpreter(),
             };
@@ -357,8 +357,8 @@ namespace KK_VR.Interpreters
 #if KKS
             else if (camera.GetComponent<Esthetic.EstheticCamera>() != null)
             {
-                VRLog.Info("Adding EstheticCameraControl");
-                camera.gameObject.AddComponent<Camera.EstheticCameraControl>();
+                VRLog.Info("Adding SalonCameraControl");
+                camera.gameObject.AddComponent<Camera.SalonCameraControl>();
             }
 #endif
             else if (camera.GetComponent<CameraControl_Ver2>() != null)

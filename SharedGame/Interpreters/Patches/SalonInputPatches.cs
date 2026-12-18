@@ -10,22 +10,22 @@ using UnityEngine;
 namespace KK_VR.Patches
 {
     /// <summary>
-    /// Replaces the esthetic scene's screen-space mouse picking with physical VR
-    /// hand contact, and redirects the Input reads in EstheticProc's gameplay
-    /// methods to EstheticInputHooks.
+    /// Replaces the salon scene's screen-space mouse picking with physical VR
+    /// hand contact, and redirects the Input reads in the game's EstheticProc
+    /// gameplay methods to SalonInputHooks.
     /// </summary>
     [HarmonyPatch]
-    internal class EstheticInputPatches
+    internal class SalonInputPatches
     {
         [HarmonyPrefix]
         [HarmonyPatch(typeof(EstheticHandCtrl), nameof(EstheticHandCtrl.GetOnMouseCollider))]
         private static bool GetOnMouseColliderPrefix(ref EstheticHandCtrl.HitColliderInfo __result)
         {
-            if (KoikGameInterp.CurrentScene != KoikGameInterp.SceneType.EstheticScene)
+            if (KoikGameInterp.CurrentScene != KoikGameInterp.SceneType.SalonScene)
             {
                 return true;
             }
-            __result = EstheticInputHooks.GetHitColliderInfo();
+            __result = SalonInputHooks.GetHitColliderInfo();
             return false;
         }
 
@@ -33,17 +33,17 @@ namespace KK_VR.Patches
         [HarmonyPatch(typeof(Manager.EstheticManager), nameof(Manager.EstheticManager.JudgeBodyBingo))]
         private static void JudgeBodyBingoPostfix(int __result)
         {
-            if (KoikGameInterp.CurrentScene != KoikGameInterp.SceneType.EstheticScene)
+            if (KoikGameInterp.CurrentScene != KoikGameInterp.SceneType.SalonScene)
             {
                 return;
             }
             var manager = Manager.EstheticManager.Instance;
-            EstheticInputHooks.OnPointResult(__result, manager != null && manager.IsAddPoint);
+            SalonInputHooks.OnPointResult(__result, manager != null && manager.IsAddPoint);
         }
     }
 
     [HarmonyPatch]
-    internal class EstheticProcPatches
+    internal class SalonProcPatches
     {
         private static IEnumerable<MethodBase> TargetMethods()
         {
@@ -55,9 +55,9 @@ namespace KK_VR.Patches
         [HarmonyTranspiler]
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
-            var getDown = AccessTools.Method(typeof(EstheticInputHooks), nameof(EstheticInputHooks.GetMouseButtonDown));
-            var getHeld = AccessTools.Method(typeof(EstheticInputHooks), nameof(EstheticInputHooks.GetMouseButton));
-            var getAxis = AccessTools.Method(typeof(EstheticInputHooks), nameof(EstheticInputHooks.GetAxis));
+            var getDown = AccessTools.Method(typeof(SalonInputHooks), nameof(SalonInputHooks.GetMouseButtonDown));
+            var getHeld = AccessTools.Method(typeof(SalonInputHooks), nameof(SalonInputHooks.GetMouseButton));
+            var getAxis = AccessTools.Method(typeof(SalonInputHooks), nameof(SalonInputHooks.GetAxis));
             foreach (var instruction in instructions)
             {
                 if (instruction.opcode == OpCodes.Call
