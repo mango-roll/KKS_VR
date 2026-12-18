@@ -2,6 +2,7 @@
 using System;
 using Esthetic;
 using KK_VR.Holders;
+using KK_VR.Settings;
 using UnityEngine;
 using Valve.VR;
 using VRGIN.Controls;
@@ -16,19 +17,14 @@ namespace KK_VR.Interpreters
     ///
     /// The game queries a screen-space mouse cursor (GetOnMouseCollider) and reads
     /// Input.GetMouseButton*/GetAxis("Mouse X"/"Mouse Y") from EstheticProc.
-    /// In VR the hand is physical: it collides with the female's hit body colliders
-    /// and the contact itself selects the body sextant (ColliderKind) and provides
-    /// the hit point. Trigger clicks/holds are latched from EstheticSceneInput and
-    /// hand movement while rubbing supplies synthetic Mouse X/Y magnitude.
-    ///
-    /// Research build: unexpected states are logged once and execution continues.
+    /// In VR the hand is physical: its capsule overlaps the female's hit body
+    /// colliders and the contact itself selects the body sextant (ColliderKind)
+    /// and provides the hit point. Trigger clicks/holds are latched from
+    /// EstheticSceneInput and hand movement while rubbing supplies synthetic
+    /// Mouse X/Y magnitude.
     /// </summary>
     internal static class EstheticInputHooks
     {
-        // Gauge needs 100 points at 0.1 per movement-magnitude unit => 1000 units.
-        // 100 units per metre of hand travel ~= 4s of normal rubbing (tuned from
-        // the first step 4 headset run where 400 filled in ~1s).
-        private const float RubbingScale = 100f;
         private const float ContactMargin = 0.02f;
         private const int DownEdgeGraceFrames = 1;
         // Reward sound (se_ks_est_02 via selist id 2) is 2.43s. Delay the pulse
@@ -41,7 +37,6 @@ namespace KK_VR.Interpreters
         private const float HandSkin = 0.002f;
 
         private static readonly bool[] _pressed = new bool[2];
-        private static readonly bool[] _warnedHand = new bool[2];
         private static readonly bool[] _hasLastHandPos = new bool[2];
         private static readonly Vector3[] _lastHandPos = new Vector3[2];
         private static readonly CapsuleCollider[] _contactCapsules = new CapsuleCollider[2];
@@ -52,30 +47,17 @@ namespace KK_VR.Interpreters
         private static float _mouseX;
         private static float _mouseY;
         private static int _lastActiveHand = -1;
-        private static bool _warnedHitBuild;
-        private static bool _warnedOverflow;
-        private static bool _warnedPointRumble;
         private static readonly IRumbleSession[] _pendingRubTicks = new IRumbleSession[2];
         private static readonly Collider[] _bodyClampBuffer = new Collider[16];
         private static int _rewardPulsesLeft;
         private static float _nextRewardPulseAt;
         private static Controller _rewardController;
-        private static int _rewardHandIndex = -1;
-        private static readonly bool[] _loggedTargetClamp = new bool[2];
-        private static readonly float[] _nextTargetClampLog = new float[2];
-        private static bool _warnedClampNonFinite;
 
         internal static void Reset()
         {
             _rewardPulsesLeft = 0;
             _rewardController = null;
-            _rewardHandIndex = -1;
             _nextRewardPulseAt = 0f;
-            _loggedTargetClamp[0] = false;
-            _loggedTargetClamp[1] = false;
-            _nextTargetClampLog[0] = 0f;
-            _nextTargetClampLog[1] = 0f;
-            _warnedClampNonFinite = false;
             var hands = HandHolder.GetHands;
             for (int i = 0; i < 2; i++)
             {
@@ -93,8 +75,6 @@ namespace KK_VR.Interpreters
             }
             _pressed[0] = false;
             _pressed[1] = false;
-            _warnedHand[0] = false;
-            _warnedHand[1] = false;
             _hasLastHandPos[0] = false;
             _hasLastHandPos[1] = false;
             _contactCapsules[0] = null;
@@ -104,9 +84,6 @@ namespace KK_VR.Interpreters
             _mouseX = 0f;
             _mouseY = 0f;
             _lastActiveHand = -1;
-            _warnedHitBuild = false;
-            _warnedOverflow = false;
-            _warnedPointRumble = false;
         }
 
         internal static void OnTrigger(int index, bool press)
@@ -139,31 +116,13 @@ namespace KK_VR.Interpreters
                 // Drop any rub tick still queued so it doesn't blur the reward pattern.
                 CancelPendingRubTick(handIndex, controller);
             }
-            if (!isAddPoint)
+            if (!isAddPoint || !GameSettings.EstheticRewardHaptics.Value || !hasHand || controller == null)
             {
-                VRLog.Info("EstheticInputHooks: point result bingo = {0} ignored (no points awarded, 0 haptic pulses)", bingo);
-                return;
-            }
-            if (!hasHand)
-            {
-                VRLog.Warn("EstheticInputHooks: point result bingo = {0} (+{1}) but no hand for rumble", bingo, points);
-                return;
-            }
-            if (controller == null)
-            {
-                if (!_warnedPointRumble)
-                {
-                    _warnedPointRumble = true;
-                    VRLog.Warn("EstheticInputHooks: no controller on hand {0} for point rumble", handIndex);
-                }
                 return;
             }
             _rewardController = controller;
             _rewardPulsesLeft = pulses;
-            _rewardHandIndex = handIndex;
             _nextRewardPulseAt = Time.unscaledTime + RewardStartDelay;
-            VRLog.Info("EstheticInputHooks: point result bingo = {0} -> +{1} points ({2} haptic pulses on hand {3} after {4:F2}s delay)",
-                bingo, points, pulses, handIndex, RewardStartDelay);
         }
 
         private static void TickRewardPulses()
@@ -182,7 +141,6 @@ namespace KK_VR.Interpreters
                 // Bypass RumbleManager for reward pulses so queued tick sessions
                 // can't delay or merge them into one sustained pulse.
                 _rewardController.Input.TriggerHapticPulse(RewardMicroDuration);
-                VRLog.Info("EstheticInputHooks: reward pulse fired on hand {0} ({1} remaining)", _rewardHandIndex, _rewardPulsesLeft);
             }
         }
 
@@ -192,6 +150,7 @@ namespace KK_VR.Interpreters
         /// </summary>
         internal static void PulseRubTick()
         {
+            if (!GameSettings.EstheticRubTickHaptics.Value) return;
             var handIndex = _pressed[0] ? 0 : _pressed[1] ? 1 : _lastActiveHand;
             if (handIndex < 0 || handIndex >= 2 || !TryGetHand(handIndex, out var hand)) return;
             var controller = hand.Controller;
@@ -219,51 +178,8 @@ namespace KK_VR.Interpreters
         /// </summary>
         internal static Vector3 ClampHandTarget(Collider clampShape, Vector3 targetPos, Quaternion targetRot)
         {
-            var clamped = targetPos;
-            if (ClampShapeOutOfHitBody(clampShape, ref clamped, targetRot, out var collider, out var penetration))
-            {
-                if (!IsFinite(clamped))
-                {
-                    WarnClampNonFinite(clampShape.gameObject.name, clamped);
-                    return targetPos;
-                }
-                LogTargetClamp(clampShape.gameObject.name, targetPos, clamped, collider, penetration);
-            }
-            return clamped;
-        }
-
-        private static void LogTargetClamp(string handName, Vector3 from, Vector3 to, Collider collider, float penetration)
-        {
-            var handIndex = handName == "handL" ? 0 : 1;
-            var now = Time.unscaledTime;
-            if (_loggedTargetClamp[handIndex] && now < _nextTargetClampLog[handIndex])
-            {
-                return;
-            }
-            _loggedTargetClamp[handIndex] = true;
-            var total = (to - from).magnitude;
-            _nextTargetClampLog[handIndex] = now + (total > 0.25f ? 0.5f : 5f);
-            var message = "EstheticInputHooks: hand {0} target clamped by {1:F3}m against {2} (tag = {3}, penetration = {4:F3}m): {5} -> {6}";
-            var args = new object[]
-            {
-                handName, total, collider != null ? collider.name : "null",
-                collider != null ? collider.tag : "null", penetration, from, to
-            };
-            if (total > 0.25f)
-            {
-                VRLog.Warn(message, args);
-            }
-            else
-            {
-                VRLog.Info(message, args);
-            }
-        }
-
-        private static void WarnClampNonFinite(string handName, Vector3 value)
-        {
-            if (_warnedClampNonFinite) return;
-            _warnedClampNonFinite = true;
-            VRLog.Warn("EstheticInputHooks: hand {0} clamp produced non-finite target {1}, ignoring clamp", handName, value);
+            var clamped = ClampShapeOutOfHitBody(clampShape, targetPos, targetRot);
+            return IsFinite(clamped) ? clamped : targetPos;
         }
 
         private static bool IsFinite(Vector3 value)
@@ -272,11 +188,8 @@ namespace KK_VR.Interpreters
                 && !float.IsInfinity(value.x) && !float.IsInfinity(value.y) && !float.IsInfinity(value.z);
         }
 
-        private static bool ClampShapeOutOfHitBody(Collider clampShape, ref Vector3 position, Quaternion rotation, out Collider hitCollider, out float maxShift)
+        private static Vector3 ClampShapeOutOfHitBody(Collider clampShape, Vector3 position, Quaternion rotation)
         {
-            hitCollider = null;
-            maxShift = 0f;
-            var moved = false;
             var scale = clampShape.transform.lossyScale;
             var absScale = new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
             Vector3 localCenter;
@@ -285,8 +198,7 @@ namespace KK_VR.Interpreters
             {
                 localCenter = Vector3.Scale(box.center, scale);
                 var half = Vector3.Scale(box.size * 0.5f, absScale);
-                queryRadius = half.magnitude;
-                if (queryRadius < 0.05f) queryRadius = 0.05f;
+                queryRadius = Mathf.Max(half.magnitude, 0.05f);
             }
             else if (clampShape is CapsuleCollider capsule)
             {
@@ -326,17 +238,11 @@ namespace KK_VR.Interpreters
                         continue;
                     }
                     position += direction * (distance + HandSkin);
-                    if (distance > maxShift)
-                    {
-                        maxShift = distance;
-                        hitCollider = other;
-                    }
                     any = true;
-                    moved = true;
                 }
                 if (!any) break;
             }
-            return moved;
+            return position;
         }
 
         /// <summary>
@@ -363,7 +269,7 @@ namespace KK_VR.Interpreters
                 _lastHandPos[i] = pos;
                 _hasLastHandPos[i] = true;
             }
-            _mouseX = moved * RubbingScale;
+            _mouseX = moved * GameSettings.EstheticRubbingScale.Value;
             _mouseY = 0f;
         }
 
@@ -445,11 +351,6 @@ namespace KK_VR.Interpreters
                 return true;
             }
             hand = null;
-            if (!_warnedHand[index])
-            {
-                _warnedHand[index] = true;
-                VRLog.Warn("EstheticInputHooks: hand {0} unavailable (count = {1})", index, hands.Count);
-            }
             return false;
         }
 
@@ -491,11 +392,6 @@ namespace KK_VR.Interpreters
             var p0 = center - axis * halfHeight;
             var p1 = center + axis * halfHeight;
             var count = Physics.OverlapCapsuleNonAlloc(p0, p1, radius + ContactMargin, _overlapBuffer, ~0, QueryTriggerInteraction.Ignore);
-            if (count == _overlapBuffer.Length && !_warnedOverflow)
-            {
-                _warnedOverflow = true;
-                VRLog.Warn("EstheticInputHooks: overlap buffer full for hand {0}", index);
-            }
 
             Collider bestCollider = null;
             float bestLocalDistance = float.MaxValue;
@@ -604,20 +500,7 @@ namespace KK_VR.Interpreters
                 hit = retryHit;
                 foundHit = true;
             }
-            if (!foundHit)
-            {
-                if (!_warnedHitBuild)
-                {
-                    _warnedHitBuild = true;
-                    var rb = hand.GetComponent<Rigidbody>();
-                    VRLog.Warn("EstheticInputHooks: contact collider {0} but no raycast hit (point={1}, dist={2:F3}, sample={3}; kinematic={4}, velocity={5}, layerIgnore={6})",
-                        bestCollider.name, bestPoint, bestLocalDistance, bestSample,
-                        rb != null ? rb.isKinematic.ToString() : "null",
-                        rb != null ? rb.velocity.ToString() : "null",
-                        Physics.GetIgnoreLayerCollision(10, 25));
-                }
-                return false;
-            }
+            if (!foundHit) return false;
 
             info = new EstheticHandCtrl.HitColliderInfo
             {

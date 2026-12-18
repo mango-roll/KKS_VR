@@ -54,6 +54,14 @@ namespace KK_VR.Settings
 
         #endregion
 
+#if KKS
+        public const string SectionEsthetic = "8. Esthetic";
+
+        public static ConfigEntry<float> EstheticRubbingScale { get; private set; }
+        public static ConfigEntry<bool> EstheticRubTickHaptics { get; private set; }
+        public static ConfigEntry<bool> EstheticRewardHaptics { get; private set; }
+#endif
+
 
         public override VRSettings Create(ConfigFile config)
         {
@@ -141,6 +149,21 @@ namespace KK_VR.Settings
 
 
             #endregion
+
+#if KKS
+            EstheticRubbingScale = config.Bind(SectionEsthetic, "Rubbing scale", 100f,
+                new ConfigDescription(
+                    "Multiplier for how quickly rubbing fills the gauge in the esthetic/salon scene. 100 is the default speed.",
+                    new AcceptableValueRange<float>(10f, 200f),
+                    new ConfigurationManagerAttributes { Order = 3 }
+                    ));
+
+            EstheticRubTickHaptics = config.Bind(SectionEsthetic, "Rub tick haptics", true,
+                "Light periodic haptic ticks while rubbing is increasing the esthetic gauge.");
+
+            EstheticRewardHaptics = config.Bind(SectionEsthetic, "Reward haptics", true,
+                "3/2/1 haptic pulses after completing an esthetic oiling area.");
+#endif
 
 
             return base.Create(config);
