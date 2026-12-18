@@ -243,6 +243,8 @@ namespace KK_VR.Interpreters
                 {
                     var other = _bodyClampBuffer[i];
                     if (other == null) continue;
+                    var tag = other.tag;
+                    if (tag == null || tag.IndexOf("esthetic/", StringComparison.Ordinal) < 0) continue;
                     if (!Physics.ComputePenetration(handCapsule, position, rotation, other, other.transform.position, other.transform.rotation, out var direction, out var distance)
                         || distance <= minPenetration)
                     {
