@@ -45,17 +45,15 @@ namespace KK_VR.Holders
         }
 
         /// <summary>
-        /// When true, hands are moved by velocity instead of Rigidbody.MovePosition so
-        /// contacts with the salon hit body are resolved by the physics solver.
+        /// Optional per-hand target clamp used by the kinematic controller-follow
+        /// in FixedUpdate. Returns a collision-free target position.
         /// </summary>
-        internal static bool VelocityMove { get; set; }
+        private Func<CapsuleCollider, Vector3, Quaternion, Vector3> _moveTargetClamp;
 
-        /// <summary>
-        /// Optional target clamp for VelocityMove. Receives the hand body, its physics
-        /// capsule and the controller target pose, and returns a target that won't
-        /// pin the hand inside a collider.
-        /// </summary>
-        internal static Func<Rigidbody, CapsuleCollider, Vector3, Quaternion, Vector3> ClampVelocityTarget { get; set; }
+        internal void SetMoveTargetClamp(Func<CapsuleCollider, Vector3, Quaternion, Vector3> clamp)
+        {
+            _moveTargetClamp = clamp;
+        }
 
         internal static List<HandHolder> GetHands => _instances;
         internal Transform ActiveVisualRoot => _activeItem != null ? _activeItem.rootPoint : null;
@@ -371,43 +369,19 @@ namespace KK_VR.Holders
         {
             if (_itemLag == null)
             {
-                if (VelocityMove)
+                var targetRot = _controller.rotation;
+                var targetPos = _controller.TransformPoint(_activeOffsetPos);
+                var clamp = _moveTargetClamp;
+                if (clamp != null)
                 {
-                    var targetRot = _controller.rotation;
-                    var targetPos = _controller.TransformPoint(_activeOffsetPos);
-                    var clamp = ClampVelocityTarget;
-                    if (clamp != null)
+                    var handCapsule = GetComponent<CapsuleCollider>();
+                    if (handCapsule != null)
                     {
-                        var handCapsule = GetComponent<CapsuleCollider>();
-                        if (handCapsule != null)
-                        {
-                            targetPos = clamp(_rigidBody, handCapsule, targetPos, targetRot);
-                        }
-                    }
-                    var delta = targetPos - _rigidBody.position;
-                    if (delta.sqrMagnitude > 4f)
-                    {
-                        VRLog.Info("HandHolder: snapped {0} from {1} to {2} (delta {3:F1}m)", name, _rigidBody.position, targetPos, delta.magnitude);
-                        _rigidBody.position = targetPos;
-                        _rigidBody.velocity = Vector3.zero;
-                        _rigidBody.MoveRotation(targetRot);
-                    }
-                    else
-                    {
-                        var velocity = delta / Time.fixedDeltaTime;
-                        if (velocity.sqrMagnitude > 144f)
-                        {
-                            velocity = velocity.normalized * 12f;
-                        }
-                        _rigidBody.velocity = velocity;
-                        _rigidBody.MoveRotation(targetRot);
+                        targetPos = clamp(handCapsule, targetPos, targetRot);
                     }
                 }
-                else
-                {
-                    _rigidBody.MoveRotation(_controller.rotation);
-                    _rigidBody.MovePosition(_controller.TransformPoint(_activeOffsetPos));
-                }
+                _rigidBody.MoveRotation(targetRot);
+                _rigidBody.MovePosition(targetPos);
             }
         }
 

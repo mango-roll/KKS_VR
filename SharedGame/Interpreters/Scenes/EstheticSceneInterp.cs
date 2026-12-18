@@ -22,9 +22,6 @@ namespace KK_VR.Interpreters
     internal class EstheticSceneInterp : SceneInterpreter
     {
         private const float ExpectedWait = 5f;
-        // Hand colliders sit on layer 10 (Chara); the low hit body colliders use layer 25.
-        private const int HandLayer = 10;
-        private const int HitBodyLayer = 25;
 
         private readonly EstheticScene _scene;
         private EstheticManager _manager;
@@ -43,19 +40,9 @@ namespace KK_VR.Interpreters
         private bool _warnedProc;
         private bool _warnedCamera;
         private bool _warnedSpriteCtrl;
-        private bool _warnedCameraHitBody;
         private bool _resultAdvActive;
-        private GameObject _cameraHitBody;
-        private bool _restoreLayerIgnore;
-        private readonly CollisionDetectionMode[] _oldHandCollisionModes = new CollisionDetectionMode[2];
         private readonly bool[] _oldHandKinematic = new bool[2];
-        private bool _setHandContinuous;
         private bool _setHandKinematic;
-        private readonly List<Collider> _ignoredHandColliders = new();
-        private readonly List<Collider> _ignoredCameraColliders = new();
-        private readonly CapsuleCollider[] _handFrictionColliders = new CapsuleCollider[2];
-        private readonly PhysicMaterial[] _oldHandMaterials = new PhysicMaterial[2];
-        private PhysicMaterial _salonHandMaterial;
         private bool _hitBodyFrozen;
         private bool _warnedHitBody;
         private float _hitBodyUnfreezeAt = -1f;
@@ -102,65 +89,25 @@ namespace KK_VR.Interpreters
                 _oldHandKinematic[i] = rb.isKinematic;
                 _setHandKinematic = true;
             }
-            // Physical touch: hands must be dynamic bodies so they collide with the salon body.
-            HandHolder.SetKinematic(false);
-            HandHolder.VelocityMove = true;
-            HandHolder.ClampVelocityTarget = EstheticInputHooks.ClampHandVelocityTarget;
-            _salonHandMaterial = new PhysicMaterial("SalonHand")
-            {
-                dynamicFriction = 0f,
-                staticFriction = 0f,
-                bounciness = 0f,
-                frictionCombine = PhysicMaterialCombine.Minimum,
-                bounceCombine = PhysicMaterialCombine.Minimum
-            };
-            var layerIgnored = Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer);
-            if (layerIgnored)
-            {
-                Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, false);
-                _restoreLayerIgnore = true;
-            }
-            VRLog.Info("EstheticScene: hands dynamic velocity-move, hand/hitbody layer collision ignored was {0}, now {1}",
-                layerIgnored, Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer));
-
+            // Kinematic controller follow + geometric target clamp: the hand never
+            // relies on the physics solver to stay out of the frozen hit body.
+            HandHolder.SetKinematic(true);
             for (int i = 0; i < hands.Count && i < 2; i++)
             {
                 var hand = hands[i];
                 if (hand == null) continue;
+                hand.SetMoveTargetClamp(EstheticInputHooks.ClampHandTarget);
                 var rb = hand.GetComponent<Rigidbody>();
-                if (rb != null)
+                var colliders = hand.GetComponentsInChildren<Collider>(true);
+                int enabled = 0, triggers = 0;
+                foreach (var c in colliders)
                 {
-                    _oldHandCollisionModes[i] = rb.collisionDetectionMode;
-                    rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-                    _setHandContinuous = true;
-                    var colliders = hand.GetComponentsInChildren<Collider>(true);
-                    int enabled = 0, triggers = 0;
-                    foreach (var c in colliders)
-                    {
-                        if (c.enabled) enabled++;
-                        if (c.isTrigger) triggers++;
-                    }
-                    VRLog.Info("EstheticScene: hand {0} rb.isKinematic = {1}, detection = {2} (was {3}), layer = {4}, colliders = {5} (enabled = {6}, triggers = {7})",
-                        i, rb.isKinematic, rb.collisionDetectionMode, _oldHandCollisionModes[i], hand.gameObject.layer,
-                        colliders.Length, enabled, triggers);
-                    foreach (var capsule in hand.GetComponents<CapsuleCollider>())
-                    {
-                        if (capsule.isTrigger) continue;
-                        _handFrictionColliders[i] = capsule;
-                        _oldHandMaterials[i] = capsule.material;
-                        capsule.material = _salonHandMaterial;
-                        break;
-                    }
+                    if (c.enabled) enabled++;
+                    if (c.isTrigger) triggers++;
                 }
-                else
-                {
-                    VRLog.Warn("EstheticScene: hand {0} has no Rigidbody", i);
-                }
-            }
-            for (int i = 0; i < hands.Count && i < 2; i++)
-            {
-                var hand = hands[i];
-                if (hand != null && hand.EnsureVisualActive())
+                VRLog.Info("EstheticScene: hand {0} kinematic = {1}, layer = {2}, colliders = {3} (enabled = {4}, triggers = {5}), clamp = kinematic",
+                    i, rb != null && rb.isKinematic, hand.gameObject.layer, colliders.Length, enabled, triggers);
+                if (hand.EnsureVisualActive())
                 {
                     VRLog.Warn("EstheticScene: hand {0} visual root was inactive, reactivated", i);
                 }
@@ -182,7 +129,6 @@ namespace KK_VR.Interpreters
             _proc = null;
             _camera = null;
             _spriteCtrl = null;
-            _cameraHitBody = null;
             _hitBodyFrozen = false;
             _hitBodyUnfreezeAt = -1f;
         }
@@ -284,27 +230,6 @@ namespace KK_VR.Interpreters
                         "EstheticScene: EstheticManager.SpriteCtrl still null ({0:F1}s after manager ready, isStart = {1})",
                         Time.unscaledTime - _managerReadyAt, EstheticManager.isStart);
                 }
-            }
-
-            var camHitBody = _manager.ObjCameraHitBody;
-            if (camHitBody != _cameraHitBody)
-            {
-                if (_cameraHitBody != null && camHitBody == null)
-                {
-                    VRLog.Warn("EstheticScene: ObjCameraHitBody disappeared while manager alive (was {0})", _cameraHitBody.name);
-                }
-                _cameraHitBody = camHitBody;
-                if (camHitBody != null)
-                {
-                    IgnoreHandCollisions(camHitBody);
-                }
-            }
-            else if (_cameraHitBody == null && _manager.EndKind == EstheticManager.End.none
-                && Time.unscaledTime - _managerReadyAt > ExpectedWait)
-            {
-                WarnOnce(ref _warnedCameraHitBody,
-                    "EstheticScene: EstheticManager.ObjCameraHitBody still null ({0:F1}s after manager ready, isStart = {1})",
-                    Time.unscaledTime - _managerReadyAt, EstheticManager.isStart);
             }
 
             LogGameplayState();
@@ -420,102 +345,31 @@ namespace KK_VR.Interpreters
                 if (c.isTrigger) triggers++;
                 if (c.convex) convex++;
             }
-            VRLog.Info("EstheticScene: froze hit body colliders (helpers = {0}, active updated = {1}, colliders = {2}, enabled active = {3}, convex = {4}, triggers = {5}, layer = {6}{7}, layerIgnoreNow = {8})",
-                helpers.Length, activeHelpers, colliders.Length, enabled, convex, triggers, layer, layerMixed ? " mixed" : "",
-                Physics.GetIgnoreLayerCollision(HandLayer, HitBodyLayer));
-        }
-
-        private void IgnoreHandCollisions(GameObject camHitBody)
-        {
-            RevertIgnoredCollisions();
-            var camColliders = camHitBody.GetComponentsInChildren<Collider>(true);
-            var hands = HandHolder.GetHands;
-            var pairs = 0;
-            foreach (var hand in hands)
-            {
-                if (hand == null) continue;
-                var handColliders = hand.GetComponentsInChildren<Collider>(true);
-                foreach (var handCollider in handColliders)
-                {
-                    foreach (var camCollider in camColliders)
-                    {
-                        Physics.IgnoreCollision(handCollider, camCollider, true);
-                        _ignoredHandColliders.Add(handCollider);
-                        _ignoredCameraColliders.Add(camCollider);
-                        pairs++;
-                    }
-                }
-            }
-            VRLog.Info("EstheticScene: hands ignore camera hit body {0} ({1} pairs, hands = {2}, camColliders = {3})",
-                camHitBody.name, pairs, hands.Count, camColliders.Length);
-            if (camColliders.Length == 0)
-            {
-                VRLog.Warn("EstheticScene: camera hit body {0} has no colliders", camHitBody.name);
-            }
-        }
-
-        private void RevertIgnoredCollisions()
-        {
-            for (int i = 0; i < _ignoredHandColliders.Count; i++)
-            {
-                var handCollider = _ignoredHandColliders[i];
-                var camCollider = _ignoredCameraColliders[i];
-                if (handCollider != null && camCollider != null)
-                {
-                    Physics.IgnoreCollision(handCollider, camCollider, false);
-                }
-            }
-            _ignoredHandColliders.Clear();
-            _ignoredCameraColliders.Clear();
+            VRLog.Info("EstheticScene: froze hit body colliders (helpers = {0}, active updated = {1}, colliders = {2}, enabled active = {3}, convex = {4}, triggers = {5}, layer = {6}{7})",
+                helpers.Length, activeHelpers, colliders.Length, enabled, convex, triggers, layer, layerMixed ? " mixed" : "");
         }
 
         /// <summary>
-        /// Restores the hand physics state changed for the salon. Safe to call more than once.
+        /// Restores the hand kinematic state changed for the salon. Safe to call more than once.
         /// </summary>
         private void RestoreHandPhysics()
         {
-            RevertIgnoredCollisions();
-            if (_restoreLayerIgnore)
-            {
-                Physics.IgnoreLayerCollision(HandLayer, HitBodyLayer, true);
-                _restoreLayerIgnore = false;
-            }
             var hands = HandHolder.GetHands;
             for (int i = 0; i < hands.Count && i < 2; i++)
             {
                 var hand = hands[i];
                 if (hand == null) continue;
+                hand.SetMoveTargetClamp(null);
                 var rb = hand.GetComponent<Rigidbody>();
                 if (rb == null) continue;
                 rb.velocity = Vector3.zero;
                 rb.angularVelocity = Vector3.zero;
-                if (_setHandContinuous)
-                {
-                    rb.collisionDetectionMode = _oldHandCollisionModes[i];
-                }
                 if (_setHandKinematic)
                 {
                     rb.isKinematic = _oldHandKinematic[i];
                 }
             }
-            _setHandContinuous = false;
             _setHandKinematic = false;
-            HandHolder.VelocityMove = false;
-            HandHolder.ClampVelocityTarget = null;
-            for (int i = 0; i < 2; i++)
-            {
-                if (_handFrictionColliders[i] != null)
-                {
-                    _handFrictionColliders[i].material = _oldHandMaterials[i];
-                    _handFrictionColliders[i] = null;
-                    _oldHandMaterials[i] = null;
-                }
-            }
-            if (_salonHandMaterial != null)
-            {
-                UnityEngine.Object.Destroy(_salonHandMaterial);
-                _salonHandMaterial = null;
-            }
         }
 
         private void LogGameplayState()
@@ -599,7 +453,6 @@ namespace KK_VR.Interpreters
             _proc = null;
             _camera = null;
             _spriteCtrl = null;
-            _cameraHitBody = null;
             _hitBodyFrozen = false;
             _hitBodyUnfreezeAt = -1f;
             _warnedHitBody = false;

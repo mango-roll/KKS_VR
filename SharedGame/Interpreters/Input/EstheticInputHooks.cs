@@ -63,7 +63,6 @@ namespace KK_VR.Interpreters
         private static int _rewardHandIndex = -1;
         private static readonly bool[] _loggedTargetClamp = new bool[2];
         private static readonly float[] _nextTargetClampLog = new float[2];
-        private static readonly bool[] _loggedNonSalonOverlap = new bool[2];
         private static bool _warnedClampNonFinite;
 
         internal static void Reset()
@@ -76,8 +75,6 @@ namespace KK_VR.Interpreters
             _loggedTargetClamp[1] = false;
             _nextTargetClampLog[0] = 0f;
             _nextTargetClampLog[1] = 0f;
-            _loggedNonSalonOverlap[0] = false;
-            _loggedNonSalonOverlap[1] = false;
             _warnedClampNonFinite = false;
             var hands = HandHolder.GetHands;
             for (int i = 0; i < 2; i++)
@@ -217,50 +214,27 @@ namespace KK_VR.Interpreters
         }
 
         /// <summary>
-        /// Keeps the velocity-driven hand out of the curved hit-body colliders.
-        /// First rescues a hand that is already deeply embedded (pose change/reaction)
-        /// and then projects the controller target out of the hit body so the
-        /// velocity command stops pinning the capsule inside a collider.
+        /// Clamps the kinematic hand target out of the curved salon hit-body colliders
+        /// so the hand slides over the frozen hit body without penetrating it.
         /// </summary>
-        internal static Vector3 ClampHandVelocityTarget(Rigidbody body, CapsuleCollider handCapsule, Vector3 targetPos, Quaternion targetRot)
+        internal static Vector3 ClampHandTarget(CapsuleCollider handCapsule, Vector3 targetPos, Quaternion targetRot)
         {
-            var handIndex = body.name == "handL" ? 0 : 1;
-            if (!_loggedNonSalonOverlap[handIndex])
-            {
-                _loggedNonSalonOverlap[handIndex] = true;
-                LogNonSalonHitBodyOverlaps(body.name, "body", handCapsule, body.position, body.rotation);
-                LogNonSalonHitBodyOverlaps(body.name, "target", handCapsule, targetPos, targetRot);
-            }
-            var bodyPos = body.position;
-            var bodyRot = body.rotation;
-            if (DepenetrateHand(handCapsule, ref bodyPos, bodyRot, 0.004f, out var rescueCollider, out var rescueShift))
-            {
-                if (!IsFinite(bodyPos))
-                {
-                    WarnClampNonFinite(body.name, "rescue", bodyPos);
-                    return targetPos;
-                }
-                VRLog.Warn("EstheticInputHooks: hand {0} rescued from {1} (tag = {2}) by {3:F3}m: body {4} -> {5}",
-                    body.name, rescueCollider != null ? rescueCollider.name : "null",
-                    rescueCollider != null ? rescueCollider.tag : "null", rescueShift, body.position, bodyPos);
-                body.position = bodyPos;
-            }
             var clamped = targetPos;
-            if (DepenetrateHand(handCapsule, ref clamped, targetRot, 0f, out var clampCollider, out var clampShift))
+            if (ClampCapsuleOutOfHitBody(handCapsule, ref clamped, targetRot, out var collider, out var penetration))
             {
                 if (!IsFinite(clamped))
                 {
-                    WarnClampNonFinite(body.name, "target", clamped);
+                    WarnClampNonFinite(handCapsule.gameObject.name, clamped);
                     return targetPos;
                 }
-                LogTargetClamp(body, targetPos, clamped, clampCollider, clampShift);
+                LogTargetClamp(handCapsule.gameObject.name, targetPos, clamped, collider, penetration);
             }
             return clamped;
         }
 
-        private static void LogTargetClamp(Rigidbody body, Vector3 from, Vector3 to, Collider collider, float shift)
+        private static void LogTargetClamp(string handName, Vector3 from, Vector3 to, Collider collider, float penetration)
         {
-            var handIndex = body.name == "handL" ? 0 : 1;
+            var handIndex = handName == "handL" ? 0 : 1;
             var now = Time.unscaledTime;
             if (_loggedTargetClamp[handIndex] && now < _nextTargetClampLog[handIndex])
             {
@@ -272,8 +246,8 @@ namespace KK_VR.Interpreters
             var message = "EstheticInputHooks: hand {0} target clamped by {1:F3}m against {2} (tag = {3}, penetration = {4:F3}m): {5} -> {6}";
             var args = new object[]
             {
-                body.name, total, collider != null ? collider.name : "null",
-                collider != null ? collider.tag : "null", shift, from, to
+                handName, total, collider != null ? collider.name : "null",
+                collider != null ? collider.tag : "null", penetration, from, to
             };
             if (total > 0.25f)
             {
@@ -285,11 +259,11 @@ namespace KK_VR.Interpreters
             }
         }
 
-        private static void WarnClampNonFinite(string handName, string phase, Vector3 value)
+        private static void WarnClampNonFinite(string handName, Vector3 value)
         {
             if (_warnedClampNonFinite) return;
             _warnedClampNonFinite = true;
-            VRLog.Warn("EstheticInputHooks: hand {0} {1} clamp produced non-finite vector {2}, ignoring clamp", handName, phase, value);
+            VRLog.Warn("EstheticInputHooks: hand {0} clamp produced non-finite target {1}, ignoring clamp", handName, value);
         }
 
         private static bool IsFinite(Vector3 value)
@@ -298,41 +272,7 @@ namespace KK_VR.Interpreters
                 && !float.IsInfinity(value.x) && !float.IsInfinity(value.y) && !float.IsInfinity(value.z);
         }
 
-        /// <summary>
-        /// One-shot diagnostic: reports layer-25 colliders overlapping the hand that
-        /// don't carry the salon esthetic/ tag, with their penetration depth. Confirms
-        /// whether the pre-filter clamp would have pushed the hand here.
-        /// </summary>
-        private static void LogNonSalonHitBodyOverlaps(string handName, string phase, CapsuleCollider handCapsule, Vector3 position, Quaternion rotation)
-        {
-            var scale = handCapsule.transform.lossyScale;
-            var maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-            var radius = handCapsule.radius * maxScale;
-            var height = Mathf.Max(handCapsule.height * maxScale, radius * 2f);
-            var halfHeight = Mathf.Max(0f, height * 0.5f - radius);
-            var center = position + rotation * Vector3.Scale(handCapsule.center, scale);
-            var count = Physics.OverlapSphereNonAlloc(center, halfHeight + radius + 0.02f, _bodyClampBuffer, 1 << HitBodyLayer, QueryTriggerInteraction.Ignore);
-            var nonSalon = 0;
-            var details = "";
-            for (int i = 0; i < count; i++)
-            {
-                var other = _bodyClampBuffer[i];
-                if (other == null) continue;
-                var tag = other.tag;
-                if (tag != null && tag.IndexOf("esthetic/", StringComparison.Ordinal) >= 0) continue;
-                nonSalon++;
-                var penetration = 0f;
-                if (Physics.ComputePenetration(handCapsule, position, rotation, other, other.transform.position, other.transform.rotation, out _, out var distance))
-                {
-                    penetration = distance;
-                }
-                details += string.Format(" [{0} tag={1} penetration={2:F3}m]", other.name, tag, penetration);
-            }
-            VRLog.Info("EstheticInputHooks: hand {0} {1}: layer-25 overlaps = {2}, non-esthetic = {3}{4}",
-                handName, phase, count, nonSalon, details);
-        }
-
-        private static bool DepenetrateHand(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, float minPenetration, out Collider hitCollider, out float maxShift)
+        private static bool ClampCapsuleOutOfHitBody(CapsuleCollider handCapsule, ref Vector3 position, Quaternion rotation, out Collider hitCollider, out float maxShift)
         {
             hitCollider = null;
             maxShift = 0f;
@@ -356,7 +296,7 @@ namespace KK_VR.Interpreters
                     var tag = other.tag;
                     if (tag == null || tag.IndexOf("esthetic/", StringComparison.Ordinal) < 0) continue;
                     if (!Physics.ComputePenetration(handCapsule, position, rotation, other, other.transform.position, other.transform.rotation, out var direction, out var distance)
-                        || distance <= minPenetration)
+                        || distance <= 0f)
                     {
                         continue;
                     }
